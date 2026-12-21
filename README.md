@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/app-icon.png" width="120" alt="絮语 Xuyu 图标"></p>
+
 # 絮语 Xuyu
 
 > **絮语 Xuyu —— 本地优先的开源 AI 陪伴桌面应用。** 一款轻量的开源 AI 桌面软件 / Windows AI 聊天客户端：聊天记录与角色数据都留在本地、不上传云端，内置插件市场（主题美化包 / 提示词能力包），支持 AI 角色扮演对话，基于 Tauri 2 构建，安装包约 9 MB。
@@ -5,9 +7,10 @@
 [![Release](https://img.shields.io/github/v/release/ya-chang/xuyu?color=5B6CE8&label=Release)](https://github.com/ya-chang/xuyu/releases)
 [![Downloads](https://img.shields.io/github/downloads/ya-chang/xuyu/total?color=5B6CE8&label=Downloads)](https://github.com/ya-chang/xuyu/releases)
 [![License](https://img.shields.io/badge/license-MIT-5B6CE8)](./LICENSE)
-[![Tests](https://img.shields.io/badge/tests-309%20vitest%20%C2%B7%2051%20files-22C55E)](./TEST_REPORT.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-8B5CF6)](https://xuyu.lxi.be/)
 [![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB)](https://tauri.app/)
+
+关键词：AI陪伴 · 角色卡 · 世界书 · 本地优先 · BYOK · 酒馆变体 · 虚拟社交
 
 **官网发布页**：[https://xuyu.lxi.be/](https://xuyu.lxi.be/) ｜ **插件市场**：[https://xuyu.lxi.be/market.html](https://xuyu.lxi.be/market.html) ｜ **插件社区仓库**：[ya-chang/xuyu-plugins](https://github.com/ya-chang/xuyu-plugins)
 

@@ -59,3 +59,9 @@ cd src-tauri && cargo test -- --test-threads=1   # 当前基线 134 用例（必
 ## License
 
 贡献即表示同意以 [MIT](./LICENSE) 协议发布你的代码。
+
+
+## 版本号规范
+
+- 每版发布必须改版本号（package.json / tauri.conf / Cargo.toml 同步），禁止同版本重复发布。
+- 代码更新一律 git 提交留痕，提交信息写清版本与变更，防回退找不到版本。
