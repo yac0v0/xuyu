@@ -16,8 +16,8 @@ import './PluginCenter.css'
 // （raw → GitHub Pages），对用户透明，切换记录打在 console 便于排查。自定义用户源不兜底。
 const DEFAULT_REGISTRY_URL = 'https://xuyu.lxi.be/registry.json'
 const FALLBACK_REGISTRY_URLS = [
-  'https://raw.githubusercontent.com/ya-chang/xuyu-plugins/main/registry.json',
-  'https://ya-chang.github.io/xuyu-plugins/registry.json'
+  'https://raw.githubusercontent.com/yac0v0/xuyu-plugins/main/registry.json',
+  'https://yac0v0.github.io/xuyu-plugins/registry.json'
 ]
 const OFFICIAL_REGISTRY_URLS = [DEFAULT_REGISTRY_URL, ...FALLBACK_REGISTRY_URLS]
 
@@ -132,21 +132,21 @@ function marketMirrorUrls(url: string): string[] {
     let path = ''
     if (parsed.host === 'xuyu.lxi.be') {
       path = parsed.pathname
-    } else if (parsed.host === 'ya-chang.github.io' && parsed.pathname.startsWith('/xuyu-plugins')) {
+    } else if (parsed.host === 'yac0v0.github.io' && parsed.pathname.startsWith('/xuyu-plugins')) {
       path = parsed.pathname.slice('/xuyu-plugins'.length)
     } else if (
       parsed.host === 'raw.githubusercontent.com' &&
-      parsed.pathname.startsWith('/ya-chang/xuyu-plugins/main')
+      parsed.pathname.startsWith('/yac0v0/xuyu-plugins/main')
     ) {
-      path = parsed.pathname.slice('/ya-chang/xuyu-plugins/main'.length)
+      path = parsed.pathname.slice('/yac0v0/xuyu-plugins/main'.length)
     } else {
       return [url]
     }
     if (!path.startsWith('/')) path = `/${path}`
     return [
       `https://xuyu.lxi.be${path}`,
-      `https://raw.githubusercontent.com/ya-chang/xuyu-plugins/main${path}`,
-      `https://ya-chang.github.io/xuyu-plugins${path}`
+      `https://raw.githubusercontent.com/yac0v0/xuyu-plugins/main${path}`,
+      `https://yac0v0.github.io/xuyu-plugins${path}`
     ]
   } catch {
     return [url]
