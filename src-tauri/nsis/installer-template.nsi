@@ -432,8 +432,21 @@ Section Install
   File "${MAINBINARYSRCPATH}"
 
   ; Copy resources
+  ; WebView2Loader.dll：windows-gnu 动态链接 webview2-com-sys，必须随 exe 分发；
+  ; windows-msvc 静态链接 WebView2LoaderStatic.lib，不需要也不生成该 dll。
+  ; 因此编译期条件包含：exe 同目录有 dll（gnu 构建产物）才打包；
+  ; 本机 CARGO_TARGET_DIR 在仓外时 build-release.ps1 预置到
+  ; src-tauri\target\x86_64-pc-windows-gnu\release\ 作兜底；都没有（MSVC CI）则跳过。
+  !searchreplace MAINBINARYDIR "${MAINBINARYSRCPATH}" "\${MAINBINARYNAME}.exe" ""
+  !if /FileExists "${MAINBINARYDIR}\WebView2Loader.dll"
     CreateDirectory "$INSTDIR\"
-    File /a "/oname=WebView2Loader.dll" "C:\Users\admin\Desktop\moli\moli-min\src-tauri\target\x86_64-pc-windows-gnu\release\WebView2Loader.dll"
+    File /a "/oname=WebView2Loader.dll" "${MAINBINARYDIR}\WebView2Loader.dll"
+  !else
+    !if /FileExists "${TAURIDIR}\target\x86_64-pc-windows-gnu\release\WebView2Loader.dll"
+      CreateDirectory "$INSTDIR\"
+      File /a "/oname=WebView2Loader.dll" "${TAURIDIR}\target\x86_64-pc-windows-gnu\release\WebView2Loader.dll"
+    !endif
+  !endif
 
   ; Copy external binaries
 
