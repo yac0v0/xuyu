@@ -144,16 +144,17 @@ async fn character_empty_name_and_duplicate_name_are_currently_accepted() {
 }
 
 #[test]
-fn safe_id_folds_chinese_character_names_to_the_same_path() {
+fn safe_id_distinguishes_chinese_character_names() {
     init_test_paths();
-    // 已知风险点：中文角色名会被 safe_id 折叠为下划线，产生路径碰撞。
-    // 实际角色 id 是 ascii 时间戳，故生产路径不受影响；此处固化该折叠行为。
+    // safe_id 已改为单射 ~x 编码（旧版折叠为下划线会撞名）：不同中文名
+    // 必须落到不同路径，且同一输入编码稳定（重启/重算不漂移）。
     let a = paths::safe_id("小明");
     let b = paths::safe_id("小美");
-    assert_eq!(a, b);
-    assert_eq!(a, "__");
-    assert_eq!(paths::character_dir("小明"), paths::character_dir("小美"));
-    assert_eq!(paths::history_path("小明"), paths::history_path("小美"));
+    assert_ne!(a, b);
+    assert_eq!(a, paths::safe_id("小明"), "同一 id 编码必须稳定");
+    assert_eq!(b, paths::safe_id("小美"), "同一 id 编码必须稳定");
+    assert_ne!(paths::character_dir("小明"), paths::character_dir("小美"));
+    assert_ne!(paths::history_path("小明"), paths::history_path("小美"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
