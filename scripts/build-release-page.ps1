@@ -33,7 +33,7 @@ $sizeMb = [Math]::Round($exe.Length / 1MB, 1)
 $zipName = "Xuyu-Portable-$version.zip"
 $zipPath = Join-Path $ArchiveDir $zipName
 $portableMb = if (Test-Path -LiteralPath $zipPath) { [Math]::Round((Get-Item -LiteralPath $zipPath).Length / 1MB, 1) } else { 0 }
-$releaseBase = "https://github.com/ya-chang/xuyu/releases/download/v$version"
+$releaseBase = "https://github.com/yac0v0/xuyu/releases/download/v$version"
 
 # ---- CHANGELOG 摘要：取最近 N 个版本段落，转义后做最小 markdown 转换 ----
 $changelog = Get-Content -LiteralPath (Join-Path $repo 'CHANGELOG.md') -Raw
@@ -117,13 +117,13 @@ $template = @'
   "softwareVersion": "__VERSION__",
   "fileSize": "__SIZE_MB__ MB",
   "downloadUrl": "__RELEASE_BASE__/__EXE_NAME__",
-  "softwareHelp": "https://github.com/ya-chang/xuyu#readme",
-  "license": "https://github.com/ya-chang/xuyu/blob/main/LICENSE",
+  "softwareHelp": "https://github.com/yac0v0/xuyu#readme",
+  "license": "https://github.com/yac0v0/xuyu/blob/main/LICENSE",
   "screenshot": "https://xuyu.lxi.be/og.jpg",
   "sha256": "__SHA256__",
   "isAccessibleForFree": true,
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-  "author": { "@type": "Organization", "name": "Xuyu", "url": "https://github.com/ya-chang/xuyu" }
+  "author": { "@type": "Organization", "name": "Xuyu", "url": "https://github.com/yac0v0/xuyu" }
 }
 </script>
 <style>
@@ -510,7 +510,7 @@ $template = @'
         <a class="dl-btn alt" href="__RELEASE_BASE__/__EXE_NAME__">GitHub 下载</a>
         <a class="dl-btn alt" href="__RELEASE_BASE__/__EXE_NAME__.sig">下载签名 .sig</a>
         <a class="dl-btn alt" href="https://xuyu.lxi.be/download/__ZIP_NAME__">便携版 __ZIP_NAME__（__PORTABLE_MB__ MB）</a>
-        <a class="dl-btn alt" href="https://github.com/ya-chang/xuyu/blob/main/INSTALL_AND_DATA.md" target="_blank" rel="noopener">安装与数据说明</a>
+        <a class="dl-btn alt" href="https://github.com/yac0v0/xuyu/blob/main/INSTALL_AND_DATA.md" target="_blank" rel="noopener">安装与数据说明</a>
       </div>
       <div class="ver-line" style="margin-top:14px;font-size:13px">双击 exe 覆盖安装即可，聊天记录与角色数据本地保留；首次安装需已装 WebView2 运行时（Win10/11 通常自带）。便携版解压 xuyu.exe 即可运行，与安装版共用数据目录 <code>%APPDATA%\app.xuyu.desktop</code>。</div>
     </div>
@@ -530,7 +530,7 @@ $template = @'
   <div class="section-head">
     <span class="eyebrow">CHANGELOG</span>
     <h2>更新日志</h2>
-    <p>每个版本的要点一览；完整明细见 <a href="https://github.com/ya-chang/xuyu/blob/main/CHANGELOG.md" target="_blank" rel="noopener">GitHub CHANGELOG</a>。</p>
+    <p>每个版本的要点一览；完整明细见 <a href="https://github.com/yac0v0/xuyu/blob/main/CHANGELOG.md" target="_blank" rel="noopener">GitHub CHANGELOG</a>。</p>
   </div>
   <div class="logs">
     __CHANGELOG_HTML__
@@ -543,8 +543,8 @@ $template = @'
     <span>絮语 Xuyu · 本站由 LXI 免费托管，Release 与仓库在 GitHub · 页面由 scripts/build-release-page.ps1 生成</span>
     <div class="links">
       <a href="https://xuyu.lxi.be/market.html">插件市场</a>
-      <a href="https://github.com/ya-chang/xuyu" target="_blank" rel="noopener">GitHub 仓库</a>
-      <a href="https://github.com/ya-chang/xuyu-plugins" target="_blank" rel="noopener">插件社区仓库</a>
+      <a href="https://github.com/yac0v0/xuyu" target="_blank" rel="noopener">GitHub 仓库</a>
+      <a href="https://github.com/yac0v0/xuyu-plugins" target="_blank" rel="noopener">插件社区仓库</a>
     </div>
   </div>
 </footer>

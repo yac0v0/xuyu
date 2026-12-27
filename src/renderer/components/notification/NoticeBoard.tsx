@@ -13,8 +13,8 @@ import './NoticeBoard.css'
 
 const DEFAULT_NOTICES_URL = 'https://xuyu.lxi.be/notices.json'
 const FALLBACK_NOTICE_URLS = [
-  'https://raw.githubusercontent.com/ya-chang/xuyu-plugins/main/notices.json',
-  'https://ya-chang.github.io/xuyu-plugins/notices.json'
+  'https://raw.githubusercontent.com/yac0v0/xuyu-plugins/main/notices.json',
+  'https://yac0v0.github.io/xuyu-plugins/notices.json'
 ]
 
 async function fetchNoticesChain(): Promise<Notice[]> {

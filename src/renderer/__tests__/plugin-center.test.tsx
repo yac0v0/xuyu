@@ -233,8 +233,8 @@ describe('PluginCenter', () => {
 // 市场源兜底链（LXI 主源 → raw → GitHub Pages）与下载镜像换源
 describe('PluginCenter 市场源兜底', () => {
   const LXI_URL = 'https://xuyu.lxi.be/registry.json'
-  const RAW_URL = 'https://raw.githubusercontent.com/ya-chang/xuyu-plugins/main/registry.json'
-  const PAGES_URL = 'https://ya-chang.github.io/xuyu-plugins/registry.json'
+  const RAW_URL = 'https://raw.githubusercontent.com/yac0v0/xuyu-plugins/main/registry.json'
+  const PAGES_URL = 'https://yac0v0.github.io/xuyu-plugins/registry.json'
 
   const registryPayload = {
     plugins: [
@@ -320,7 +320,7 @@ describe('PluginCenter 市场源兜底', () => {
     await waitFor(() => expect(screen.getByText(/已安装「市场补丁」/)).toBeTruthy())
     expect(installCalls).toEqual([
       'https://xuyu.lxi.be/dist/market-pack-2.0.0.xuyu-plugin',
-      'https://raw.githubusercontent.com/ya-chang/xuyu-plugins/main/dist/market-pack-2.0.0.xuyu-plugin'
+      'https://raw.githubusercontent.com/yac0v0/xuyu-plugins/main/dist/market-pack-2.0.0.xuyu-plugin'
     ])
   })
 

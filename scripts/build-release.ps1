@@ -112,7 +112,7 @@ if ($portableLoader -and (Test-Path -LiteralPath $portableLoader)) {
 2. 聊天记录 / 角色 / 设置等数据保存在数据目录 %APPDATA%\app.xuyu.desktop，
    与安装版共用同一份数据；便携版本身不携带数据，换机器请自行拷贝该目录。
 3. 首次运行需要系统已装 WebView2 运行时（Windows 10/11 通常自带）。
-4. 项目主页：https://xuyu.lxi.be/    源码：https://github.com/ya-chang/xuyu
+4. 项目主页：https://xuyu.lxi.be/    源码：https://github.com/yac0v0/xuyu
 '@ | Set-Content -LiteralPath (Join-Path $stageDir '便携版说明.txt') -Encoding UTF8
 $archiveZip = Join-Path $ArchiveDir "Xuyu-Portable-$version.zip"
 Compress-Archive -Path (Join-Path $stageDir '*') -DestinationPath $archiveZip -Force
@@ -125,7 +125,7 @@ Write-Output ("便携版：{0}（{1:N1} MB，SHA256 {2}）" -f $archivedZip.Full
 $releaseBaseUrl = if ($DownloadBase) {
     $DownloadBase.TrimEnd('/')
 } else {
-    "https://github.com/ya-chang/xuyu/releases/download/v$version"
+    "https://github.com/yac0v0/xuyu/releases/download/v$version"
 }
 & node scripts/make-latest-json.js src-tauri/tauri.conf.json $ArchiveDir $version $releaseBaseUrl
 if ($LASTEXITCODE -ne 0) { Write-Output 'latest.json 刷新失败'; exit $LASTEXITCODE }
