@@ -62,7 +62,7 @@ jobs:
         shell: pwsh
 
       - name: Tauri build (signed NSIS)
-        run: npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
+        run: npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis
         timeout-minutes: 45
 
       - name: Upload release bundles
