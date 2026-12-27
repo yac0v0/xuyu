@@ -75,19 +75,15 @@ fn tts_context(character_id: Option<&str>) -> TtsContext {
         context.voice = config.tts_voice.clone();
         context.rate = config.tts_rate;
         context.model = config.tts_model.clone();
-        let provider_entry = models::get_provider(&config.provider).ok();
+        let provider_entry = config.provider.as_deref().and_then(|p| models::get_provider(p).ok());
         context.credentials = merge_credentials(
             config.base_url.as_deref(),
             config.api_key.as_deref(),
             provider_entry.as_ref().map(|entry| entry.base_url.as_str()),
             provider_entry.as_ref().map(|entry| entry.api_key.as_str()),
         );
-    } else if let Ok(models_config) = models::load() {
-        // 没有角色上下文时退到全局默认 provider（models.yaml default）
-        if let Ok(provider) = models::get_provider(&models_config.default.provider) {
-            context.credentials = Some((provider.base_url, provider.api_key));
-        }
     }
+    // 无全局默认：没有角色绑定就没有聊天服务商凭据，TTS 走云端自填配置/系统语音。
     context
 }
 

@@ -43,6 +43,9 @@ impl Default for EmotionalState {
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct MemoryContext {
+    /// B 标题优先注入的锚点标题卡（core_anchors），chat_engine 注入核心记忆段。
+    #[serde(default)]
+    pub core_anchors: Vec<String>,
     pub relevant_memories: Vec<String>,
     pub summaries: Vec<String>,
     pub recent_messages: Vec<String>,
@@ -68,13 +71,14 @@ pub struct EmojiConfig {
 
 // 1. memory
 pub trait MemoryStub {
-    /// 由 ChatEngine 在 send 流程开头绑定当前角色；其余 13 个实现走默认空实现。
-    fn set_character(&self, _id: &str) {}
-    fn add_message(&self, _role: &str, _content: &str) {}
-    fn get_context(&self, _query: &str) -> MemoryContext {
+    /// 显式传 friend_id：无全局 current 指针，两朋友并发发送不串话。
+    fn add_message(&self, _friend_id: &str, _role: &str, _content: &str) {}
+    fn get_context(&self, _friend_id: &str, _query: &str) -> MemoryContext {
         MemoryContext::default()
     }
-    fn save(&self) {}
+    fn save(&self, _friend_id: &str) {}
+    /// 本轮人设（AI 自述分级抽取的人设优先判定用）；空不覆盖。
+    fn set_persona(&self, _friend_id: &str, _persona: &str) {}
 }
 
 // 此处由重写版 memory 系统替换：NMAFC 三层衰减 + 两级存储，按角色隔离。
@@ -93,20 +97,19 @@ impl LearningStub for Learning {}
 
 // 3. emotion
 pub trait EmotionStub {
-    /// 由 ChatEngine 在 send 流程开头绑定当前角色；其余 13 个实现走默认空实现。
-    fn set_character(&self, _id: &str) {}
-    fn process_message(&self, _content: &str, _emotion: &EmotionalState) -> EmotionalState {
+    /// 显式传 friend_id：无全局 current 指针，两朋友并发发送不串话。
+    fn process_message(&self, _friend_id: &str, _content: &str, _emotion: &EmotionalState) -> EmotionalState {
         EmotionalState::default()
     }
-    fn should_reconcile(&self) -> bool {
+    fn should_reconcile(&self, _friend_id: &str) -> bool {
         false
     }
-    fn reconcile(&self) {}
-    fn get_state(&self) -> EmotionalState {
+    fn reconcile(&self, _friend_id: &str) {}
+    fn get_state(&self, _friend_id: &str) -> EmotionalState {
         EmotionalState::default()
     }
     /// 豆包识别层生成的共情提示；未替换的空桩默认返回空串。
-    fn get_response_hint(&self) -> String {
+    fn get_response_hint(&self, _friend_id: &str) -> String {
         String::new()
     }
 }

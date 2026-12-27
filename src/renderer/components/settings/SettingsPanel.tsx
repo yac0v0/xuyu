@@ -1,6 +1,6 @@
 // src/renderer/components/settings/SettingsPanel.tsx
 // 最小移植版设置面板：主题 / 字体大小 / 聊天背景 / 关于。
-// 插件、备份、数据导入导出、通知、禁词、音乐音源入口已隐藏（对应主进程通道不注册）。
+// 全量备份导出/导入已注册（backup:export/import）；通知/禁词/音乐音源入口仍隐藏。
 
 import { useState, useEffect, useRef } from 'react'
 import { useChatSessionStore } from '../../stores/chatSessionStore'
@@ -65,6 +65,61 @@ export function SettingsPanel({ onClose }: SettingsPanelProps): React.JSX.Elemen
   const [ttsVoices, setTtsVoices] = useState<Array<{ name: string; lang: string }>>([])
   // 2.2.12：设置面板展示「本地数据位置」
   const [dataDir, setDataDir] = useState('')
+  const [backupMessage, setBackupMessage] = useState('')
+  const [backupBusy, setBackupBusy] = useState(false)
+  const [backupSections, setBackupSections] = useState({ friends: true, messages: true, momentsImages: true, plugins: true })
+  const [backupPassword, setBackupPassword] = useState('')
+  const [backupScan, setBackupScan] = useState<{ total: number; truncated: boolean; findings: Array<{ label: string; source: string; preview: string; count: number }> } | null>(null)
+  const handleBackupExport = async (scanConfirmed: boolean): Promise<void> => {
+    if (backupBusy) return
+    if (backupPassword && backupPassword.trim().length < 6) {
+      setBackupMessage('加密密码至少 6 位；忘记密码将无法恢复备份')
+      return
+    }
+    setBackupBusy(true)
+    setBackupMessage('')
+    try {
+      if (!scanConfirmed) {
+        const scan = await window.electronAPI?.invoke('backup:scan', { sections: backupSections }) as typeof backupScan
+        if (scan && scan.total > 0) {
+          setBackupScan(scan)
+          setBackupMessage('')
+          return
+        }
+      }
+      const result = await window.electronAPI?.invoke('backup:export', {
+        sections: backupSections,
+        password: backupPassword || undefined,
+        scanConfirmed
+      }) as { path?: string; encrypted?: boolean; providersNeedKey?: number } | null
+      setBackupScan(null)
+      setBackupMessage(`备份已导出${result?.encrypted ? '（加密）' : ''}（不含 API Key，导入后需重填 ${result?.providersNeedKey ?? 0} 处）：${result?.path ?? ''}`)
+    } catch (error) {
+      setBackupMessage(error instanceof Error ? error.message : String(error))
+    } finally {
+      setBackupBusy(false)
+    }
+  }
+  const handleBackupImport = async (previewOnly: boolean): Promise<void> => {
+    if (backupBusy) return
+    setBackupBusy(true)
+    setBackupMessage('')
+    try {
+      if (previewOnly) {
+        const info = await window.electronAPI?.invoke('backup:preview', { password: backupPassword || undefined }) as {
+          sections?: string[]; fileCount?: number; providersNeedKey?: number; encrypted?: boolean
+        } | null
+        setBackupMessage(`备份预览：分项 ${(info?.sections ?? []).join('/')}，${info?.fileCount ?? 0} 个文件，需重填 Key ${info?.providersNeedKey ?? 0} 处${info?.encrypted ? '（加密包）' : ''}`)
+        return
+      }
+      const result = await window.electronAPI?.invoke('backup:import', { password: backupPassword || undefined }) as { written?: number; skippedModels?: boolean } | null
+      setBackupMessage(`备份已导入 ${result?.written ?? 0} 个文件${result?.skippedModels ? '（本机服务商配置保留未覆盖）' : ''}，重启后生效`)
+    } catch (error) {
+      setBackupMessage(error instanceof Error ? error.message : String(error))
+    } finally {
+      setBackupBusy(false)
+    }
+  }
   const currentSession = useChatSessionStore((s) => s.currentSession)
   const chatBgStore = useChatBgStore()
   const showThinking = useUIStore((s) => s.showThinking)
@@ -660,6 +715,50 @@ export function SettingsPanel({ onClose }: SettingsPanelProps): React.JSX.Elemen
                 {providerMessage}
               </p>
             )}
+          </div>
+
+          <div className="settings-section">
+            <h4>备份与恢复</h4>
+            <p className="settings-hint">分项勾选导出（设置/主题恒随包）；记忆随朋友、图片随动态。API Key 与接口地址永不进包，导入后需重填。导入前自动快照本机数据，失败回滚；本机已有的 Key 与服务商配置不会被覆盖。加密密码至少 6 位，忘记无法恢复。</p>
+            <div className="settings-provider-row">
+              {([['friends', '朋友（含记忆）'], ['messages', '聊天记录'], ['momentsImages', '动态与图片'], ['plugins', '插件']] as const).map(([key, label]) => (
+                <label key={key} className="settings-hint">
+                  <input
+                    type="checkbox"
+                    checked={backupSections[key]}
+                    onChange={(event) => setBackupSections({ ...backupSections, [key]: event.target.checked })}
+                  /> {label}
+                </label>
+              ))}
+            </div>
+            <div className="settings-provider-row">
+              <input
+                className="settings-source-input"
+                type="password"
+                value={backupPassword}
+                onChange={(event) => setBackupPassword(event.target.value)}
+                placeholder="加密/解密密码（留空为明文备份）"
+                autoComplete="off"
+              />
+            </div>
+            {backupScan && (
+              <div className="settings-hint" role="alert">
+                <p>导出内容检出{backupScan.truncated ? '至少 ' : ''}{backupScan.total} 处疑似密钥/本机路径，确认后原样导出（不删改原文）：</p>
+                <ul>
+                  {backupScan.findings.map((f, i) => (
+                    <li key={i}>{f.label} · {f.source} · {f.preview}{f.count > 1 ? ` ×${f.count}` : ''}</li>
+                  ))}
+                </ul>
+                <button className="settings-btn" onClick={() => void handleBackupExport(true)} disabled={backupBusy}>确认并导出</button>
+                <button className="settings-btn settings-btn--ghost" onClick={() => setBackupScan(null)} disabled={backupBusy}>取消</button>
+              </div>
+            )}
+            <div className="settings-provider-row">
+              <button className="settings-btn" onClick={() => void handleBackupExport(false)} disabled={backupBusy}>导出备份</button>
+              <button className="settings-btn settings-btn--ghost" onClick={() => void handleBackupImport(true)} disabled={backupBusy}>预览备份包</button>
+              <button className="settings-btn settings-btn--ghost" onClick={() => void handleBackupImport(false)} disabled={backupBusy}>导入备份</button>
+            </div>
+            {backupMessage && <p className="settings-hint" role="status">{backupMessage}</p>}
           </div>
 
           <div className="settings-section settings-about">

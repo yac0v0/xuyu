@@ -335,13 +335,9 @@ function MessageBubbleImpl({
           {usage && usage.totalTokens > 0 && (
             <span
               className="message-usage"
-              title={
-                usage.estimated
-                  ? `按字符估算：输入约 ${usage.promptTokens} · 输出约 ${usage.completionTokens} tokens`
-                  : `输入 ${usage.promptTokens} · 输出 ${usage.completionTokens} tokens`
-              }
+              title={`输入 ${usage.promptTokens} · 输出 ${usage.completionTokens} tokens（API 回传）`}
             >
-              {usage.estimated ? '≈ ' : ''}{formatTokens(usage.totalTokens)} tokens
+              {formatTokens(usage.totalTokens)} tokens
             </span>
           )}
         </div>

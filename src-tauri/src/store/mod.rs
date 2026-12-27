@@ -1,4 +1,9 @@
+pub mod backup;
+pub mod enc;
+pub mod export_scan;
+pub mod plugin_trust;
 pub mod character_store;
+pub mod prompt_scope;
 pub mod json_store;
 pub mod ledger_store;
 pub mod moments_store;

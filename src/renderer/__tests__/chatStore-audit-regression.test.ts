@@ -90,7 +90,7 @@ describe('跨角色持久化回归', () => {
     })
     // 模拟 chat:send 仍在等待模型时用户切到角色 b，随后才收到流式 chunk。
     mocks.invoke.mockImplementation(async (channel: string) => {
-      if (channel === 'character:list') return []
+      if (channel === 'character:list') return [{ id: 'a', provider: 'deepseek', model: 'deepseek-chat' }]
       if (channel === 'chat:send') {
         useChatStore.setState({ currentCharacterId: 'b', messages: [] })
         chunkHandlers['chat:chunk']?.({

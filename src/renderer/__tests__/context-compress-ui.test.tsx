@@ -92,11 +92,10 @@ describe('输入栏上下文压缩', () => {
     expect(screen.getByText('已压缩')).toBeTruthy()
   })
 
-  it('未压缩时胶囊显示全量占用（旧口径不变）', () => {
+  it('未压缩且无真实 usage 时胶囊显示 —（只认 API usage，不估算）', () => {
     useChatStore.setState({ messages: makeMessages(10) })
     render(<InputArea characterId="char-a" />)
-    // 10 条短消息占用远低于窗口，百分比小但文本含“上下文”
-    expect(screen.getByTitle(/当前对话约/).textContent).toContain('上下文')
+    expect(screen.getByTitle(/用量未回传/).textContent).toContain('上下文 —')
     expect(screen.queryByText('已压缩')).toBeNull()
   })
 })

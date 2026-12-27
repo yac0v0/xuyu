@@ -1,0 +1,12 @@
+[package]
+name = "xuyu-core"
+version = "0.1.0"
+edition = "2021"
+description = "絮语共同引擎（移植第1批 stage）：记忆/组装/占用纯逻辑，桌面与手机共用；零存储、零网络依赖"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+regex = "1"
+
+# 絮记记忆核：git 依赖锁 tag，升级时改 tag 并跑全量测试
+xuji-core = { git = "https://github.com/yac0v0/xuji", tag = "v0.3.1" }

@@ -16,7 +16,6 @@ use crate::engine::stubs::{
     LearningStub, MemoryStub, MusicStub, NotificationStub, PluginsStub,
     SocialStub, StoreStub, TtsStub,
 };
-use crate::store::models;
 
 const DEFAULT_PERSONA: &str = "你是一个温柔体贴的恋人，说话自然亲切，像真人聊天一样。可以用表情、语气词、叠字。回复不要太长，像真人打字一样。【重要】绝对不要重复自己说过的话，每句话只说一遍。不要出现两段一模一样的内容，也不要换几个字再说一遍同样的意思。如果你发现自己要重复前面说过的话，请换一个新话题或新角度。";
 
@@ -54,6 +53,8 @@ pub struct SendParams {
     pub base_url: Option<String>,
     pub quote_content: Option<String>,
     pub user_name: Option<String>,
+    pub temperature: Option<f64>,
+    pub max_tokens: Option<u64>,
 }
 
 fn optional_string(params: &Value, key: &str) -> Option<String> {
@@ -74,7 +75,9 @@ impl SendParams {
         let character_id = params
             .get("characterId")
             .and_then(Value::as_str)
-            .unwrap_or("default")
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| "缺少 characterId：每条消息必须明确归属朋友".to_string())?
             .to_string();
         let history = params
             .get("history")
@@ -93,6 +96,8 @@ impl SendParams {
             base_url: optional_string(params, "baseUrl"),
             quote_content: optional_string(params, "quoteContent"),
             user_name: optional_string(params, "userName"),
+            temperature: params.get("temperature").and_then(Value::as_f64),
+            max_tokens: params.get("maxTokens").and_then(Value::as_u64).filter(|v| *v > 0),
         })
     }
 }
@@ -274,8 +279,19 @@ impl ChatEngine {
         parts.push(self.stubs.knowledge.read_style_learning());
         parts.push(self.stubs.knowledge.read_persona());
 
-        // 记忆桩：此处后续由重写版 memory 系统替换
-        let context = self.stubs.memory.get_context(&params.content);
+        // 记忆：xuyu-core B 标题优先注入（锚点标题卡 + 命中展开 + 其余标题卡）
+        let context = self.stubs.memory.get_context(&params.character_id, &params.content);
+        if !context.core_anchors.is_empty() {
+            parts.push(format!(
+                "\n## 核心记忆\n{}",
+                context
+                    .core_anchors
+                    .iter()
+                    .map(|item| format!("- {}", item))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            ));
+        }
         if !context.relevant_memories.is_empty() {
             parts.push(format!(
                 "\n## 相关记忆\n{}",
@@ -303,8 +319,8 @@ impl ChatEngine {
         // 让识别层的输出真正影响回复（原先 get_response_hint 无消费方）。
         // 审计修复：只在本轮确实识别到情绪（label 非「未知」）时注入。原先中性聊天也会把
         // LISTEN 的「我在听，你慢慢说」塞进每一轮 prompt，恋人角色被带成心理咨询口吻。
-        let response_hint = self.stubs.emotion.get_response_hint();
-        let emotion_label = self.stubs.emotion.doubao_state().label;
+        let response_hint = self.stubs.emotion.get_response_hint(&params.character_id);
+        let emotion_label = self.stubs.emotion.doubao_state(&params.character_id).label;
         if !response_hint.is_empty() && emotion_label != "未知" {
             parts.push(format!(
                 "\n## 共情回应参考（自然融入，不要逐字照搬）\n{}",
@@ -370,43 +386,29 @@ impl ChatEngine {
         messages
     }
 
-    fn build_request(&self, params: &SendParams, messages: Vec<Value>, sampling: sampling::SamplingParams) -> router::ChatRequest {
-        let config = models::load().ok();
-        let default_provider = config
-            .as_ref()
-            .map(|item| item.default.provider.clone())
-            .unwrap_or_else(|| "deepseek".to_string());
-        let default_model = config
-            .as_ref()
-            .map(|item| item.default.model.clone())
-            .unwrap_or_else(|| "deepseek-chat".to_string());
-        let default_temperature = config
-            .as_ref()
-            .map(|item| item.default.temperature)
-            .unwrap_or(0.7);
-        // 2.1.3：默认 1024 太小——思考模型的 reasoning 也吃 max_tokens，
-        // 长文请求（如「写1000字故事」）思考到一半就被截断，正文直接为空
-        let default_max_tokens = config
-            .as_ref()
-            .map(|item| item.default.max_tokens)
-            .unwrap_or(4096);
-
-        let use_provider = params.provider.clone().unwrap_or(default_provider);
-        let use_model = params.model.clone().unwrap_or(default_model);
-        let use_api_key = params.api_key.clone();
-        let use_base_url = params.base_url.clone();
-        let _ = default_temperature;
-
-        router::ChatRequest {
+    fn build_request(&self, params: &SendParams, messages: Vec<Value>, sampling: sampling::SamplingParams) -> Result<router::ChatRequest, String> {
+        // 无全局默认模型：每朋友必须绑定 provider+model，未绑定明确报错引导绑定，
+        // 不再回落 models.yaml default / 硬编码 deepseek。
+        let use_provider = params
+            .provider
+            .clone()
+            .filter(|v| !v.trim().is_empty())
+            .ok_or_else(|| "该朋友未绑定模型：请在朋友详情里选择服务商与模型后再发送".to_string())?;
+        let use_model = params
+            .model
+            .clone()
+            .filter(|v| !v.trim().is_empty())
+            .ok_or_else(|| "该朋友未绑定模型：请在朋友详情里选择服务商与模型后再发送".to_string())?;
+        Ok(router::ChatRequest {
             messages,
             provider: use_provider,
             model: use_model,
-            temperature: sampling.temperature,
-            max_tokens: default_max_tokens,
-            api_key: use_api_key,
-            base_url: use_base_url,
+            temperature: params.temperature.unwrap_or(sampling.temperature),
+            max_tokens: params.max_tokens.unwrap_or(4096),
+            api_key: params.api_key.clone(),
+            base_url: params.base_url.clone(),
             sampling,
-        }
+        })
     }
 
     pub async fn send_stream(
@@ -464,19 +466,19 @@ impl ChatEngine {
             intent::IntentAction::ModelReply => {}
         }
 
-        self.stubs.memory.set_character(&params.character_id);
-        self.stubs.emotion.set_character(&params.character_id);
-
-        // 2. 情感桩：此处后续由重写版 learning / emotion 系统替换
+        // 2. 情感桩：显式传 friend_id，无全局 current 指针
         let emotion = self.stubs.learning.analyze_message(&params.content);
-        let emotional_state = self.stubs.emotion.process_message(&params.content, &emotion);
-        if self.stubs.emotion.should_reconcile() {
-            self.stubs.emotion.reconcile();
+        let emotional_state = self.stubs.emotion.process_message(&params.character_id, &params.content, &emotion);
+        if self.stubs.emotion.should_reconcile(&params.character_id) {
+            self.stubs.emotion.reconcile(&params.character_id);
         }
 
-        // 3. 记忆桩（空）：此处后续由重写版 memory 系统替换
-        self.stubs.memory.add_message("user", &params.content);
-        let _memory_context = self.stubs.memory.get_context(&params.content);
+        // 3. 记忆：显式传 friend_id；先同步本轮人设供 AI 自述分级判定
+        if let Some(persona) = params.persona.as_deref().filter(|p| !p.trim().is_empty()) {
+            self.stubs.memory.set_persona(&params.character_id, persona);
+        }
+        self.stubs.memory.add_message(&params.character_id, "user", &params.content);
+        let _memory_context = self.stubs.memory.get_context(&params.character_id, &params.content);
 
         // 4. 人设强化：此处后续由重写版 knowledge / emotion 系统替换
         let stage = relationship_stage(emotional_state.intimacy);
@@ -520,7 +522,7 @@ impl ChatEngine {
         }
 
         let messages = self.build_messages(&params, &system_prompt);
-        let request = self.build_request(&params, messages, sampling_params);
+        let request = self.build_request(&params, messages, sampling_params)?;
 
         // 7. 模型调用（SSE 流式）：每片 delta 即时推送；思考过程与正文分开透传
         let (delta_tx, mut delta_rx) = tokio::sync::mpsc::unbounded_channel::<router::ModelDelta>();
@@ -565,8 +567,8 @@ impl ChatEngine {
                 replies.remove(0);
             }
         }
-        self.stubs.memory.add_message("assistant", &full_content);
-        self.stubs.memory.save();
+        self.stubs.memory.add_message(&params.character_id, "assistant", &full_content);
+        self.stubs.memory.save(&params.character_id);
 
         // 9. 禁词桩：此处后续由重写版 filter 系统替换
         let filtered = self.stubs.filter.filter(&full_content);
@@ -730,11 +732,7 @@ mod tests {
         engine
             .stubs
             .memory
-            .set_character("prompt-character");
-        engine
-            .stubs
-            .memory
-            .add_message("user", "我们约定一起去海边看日出");
+            .add_message("prompt-character", "user", "我们约定一起去海边看日出");
 
         let params = SendParams::from_value(
             &json!({
@@ -746,8 +744,8 @@ mod tests {
         .unwrap();
         let prompt = engine.build_system_prompt(&params, "", "");
         assert!(
-            prompt.contains("## 相关记忆"),
-            "system prompt 缺少相关记忆分支: {}",
+            prompt.contains("## 核心记忆") || prompt.contains("## 相关记忆"),
+            "system prompt 缺少记忆注入分支（B 锚点标题卡或相关记忆）: {}",
             prompt
         );
         assert!(
@@ -779,8 +777,7 @@ mod tests {
             },
             recent_replies: Mutex::new(HashMap::new()),
         };
-        engine.stubs.emotion.set_character("hint-gate-char");
-
+        
         let params = SendParams::from_value(
             &json!({ "content": "在吗", "characterId": "hint-gate-char" }),
             "msg_hint".to_string(),
@@ -790,7 +787,7 @@ mod tests {
         engine
             .stubs
             .emotion
-            .process_message_at("今天天气不错，随便聊聊", Utc::now());
+            .process_message_at("hint-gate-char", "今天天气不错，随便聊聊", Utc::now());
         let neutral = engine.build_system_prompt(&params, "", "");
         assert!(
             !neutral.contains("共情回应参考"),
@@ -801,7 +798,7 @@ mod tests {
         engine
             .stubs
             .emotion
-            .process_message_at("我今天真的很难过", Utc::now());
+            .process_message_at("hint-gate-char", "我今天真的很难过", Utc::now());
         let emotional = engine.build_system_prompt(&params, "", "");
         assert!(
             emotional.contains("共情回应参考"),
@@ -840,13 +837,12 @@ mod tests {
                 .as_nanos()
         ));
         let emotion = Emotion::with_base(base);
-        emotion.set_character("e2e-emotion");
-        // 每 3 小时一句：miss_level 20 → 36 → 52 → 68 → 84
+                // 每 3 小时一句：miss_level 20 → 36 → 52 → 68 → 84
         let t0 = Utc::now();
         for i in 0..4 {
-            let _ = emotion.process_message_at("你好", t0 + Duration::hours(3 * (i + 1)));
+            let _ = emotion.process_message_at("e2e-emotion", "你好", t0 + Duration::hours(3 * (i + 1)));
         }
-        let expected = emotion.get_state();
+        let expected = emotion.get_state("e2e-emotion");
         assert!(expected.miss_level > 70.0, "miss_level={}", expected.miss_level);
         let overrides = emotion_sampling_overrides(&expected).unwrap();
         assert_eq!(overrides.temperature, Some(0.6));

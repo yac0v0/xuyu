@@ -30,7 +30,7 @@ fn utc(value: &str) -> DateTime<Utc> {
 
 fn emotion_at(base: &PathBuf, id: &str, last: DateTime<Utc>) -> Emotion {
     let engine = Emotion::with_base(base.clone());
-    engine.set_character(id);
+    let _ = engine.get_state(id);
     {
         let mut guard = engine.inner.lock().unwrap();
         guard.characters.get_mut(id).unwrap().last_interaction = last;
@@ -74,7 +74,7 @@ fn one_hour_decay_is_one_percent() {
         ce.state.anger = 40.0;
         ce.state.sadness = 30.0;
     }
-    let s = engine.process_message_at("你好", now);
+    let s = engine.process_message_at("decay", "你好", now);
     // factor = 1 - 1 * 0.01 = 0.99
     assert!((s.happiness - 89.8).abs() < 1e-9, "happiness={}", s.happiness);
     assert!((s.affection - 69.8).abs() < 1e-9, "affection={}", s.affection);
@@ -90,7 +90,7 @@ fn one_hour_decay_is_one_percent() {
         let mut guard = engine2.inner.lock().unwrap();
         guard.characters.get_mut("decay").unwrap().state.happiness = 90.0;
     }
-    let s2 = engine2.process_message_at("你好", now);
+    let s2 = engine2.process_message_at("decay", "你好", now);
     assert_eq!(s2.happiness, 70.0, "factor 归零应回基线 70");
 }
 
@@ -102,7 +102,7 @@ fn silence_over_two_hours_raises_miss_level() {
     let base = temp_base("silence");
     let now = utc("2026-12-07T12:00:00.000Z");
     let engine = emotion_at(&base, "silence", now - Duration::hours(3));
-    let s = engine.process_message_at("在吗", now);
+    let s = engine.process_message_at("silence", "在吗", now);
     // hours=3 > 2 → miss += 3*2 = 6；minutes=180 > 120 → miss += 10，sadness += 2
     assert!((s.miss_level - 36.0).abs() < 1e-9, "miss_level={}", s.miss_level);
     assert!((s.sadness - 12.0).abs() < 1e-9, "sadness={}", s.sadness);
@@ -116,7 +116,7 @@ fn love_keywords_apply_upstream_deltas() {
     let base = temp_base("love");
     let now = utc("2026-12-07T12:00:00.000Z");
     let engine = emotion_at(&base, "love", now);
-    let s = engine.process_message_at("爱你", now);
+    let s = engine.process_message_at("love", "爱你", now);
     assert_eq!(s.happiness, 90.0);
     assert_eq!(s.affection, 55.0);
     assert_eq!(s.intimacy, 33.0);
@@ -179,16 +179,16 @@ fn fight_to_reconcile_cycle() {
         let mut guard = engine.inner.lock().unwrap();
         guard.characters.get_mut("fight").unwrap().state.anger = 50.0;
     }
-    engine.start_fighting_at(now);
-    assert_eq!(engine.get_state().anger, 80.0, "start_fighting: anger +30");
-    assert!(!engine.should_reconcile_at(now + Duration::minutes(30)), "30 分钟边界不可和好");
-    assert!(engine.should_reconcile_at(now + Duration::minutes(31)), ">30 分钟可和好");
+    engine.start_fighting_at("fight", now);
+    assert_eq!(engine.get_state("fight").anger, 80.0, "start_fighting: anger +30");
+    assert!(!engine.should_reconcile_at("fight", now + Duration::minutes(30)), "30 分钟边界不可和好");
+    assert!(engine.should_reconcile_at("fight", now + Duration::minutes(31)), ">30 分钟可和好");
 
-    engine.reconcile_at(now + Duration::minutes(31));
-    let state = engine.get_state();
+    engine.reconcile_at("fight", now + Duration::minutes(31));
+    let state = engine.get_state("fight");
     assert_eq!(state.anger, 40.0, "reconcile: anger -40");
     assert_eq!(state.happiness, 80.0, "reconcile: happiness +10");
-    assert!(!engine.should_reconcile_at(now + Duration::minutes(32)), "和好后不再可和好");
+    assert!(!engine.should_reconcile_at("fight", now + Duration::minutes(32)), "和好后不再可和好");
 
     let guard = engine.inner.lock().unwrap();
     let ce = guard.characters.get("fight").unwrap();
@@ -205,7 +205,7 @@ fn emotional_memory_keeps_only_latest_50() {
     let now = utc("2026-12-07T12:00:00.000Z");
     let engine = emotion_at(&base, "events", now);
     for i in 0..60 {
-        engine.process_message_at(&format!("爱你 {}", i), now);
+        engine.process_message_at("events", &format!("爱你 {}", i), now);
     }
     let guard = engine.inner.lock().unwrap();
     let ce = guard.characters.get("events").unwrap();
@@ -226,7 +226,7 @@ fn recognized_user_emotion_stacks_with_love_keywords() {
     assert_eq!(signal.label, "愤怒", "识别层应判为愤怒");
     assert_eq!(signal.user_emotion(), Some("angry"));
 
-    let s = engine.process_message_at("我好爱你，真的很生气", now);
+    let s = engine.process_message_at("stack", "我好爱你，真的很生气", now);
     // 爱意 +20/+5/+3，愤怒 -15/+10(sad)/-5(energy)/+10(anger) 同时生效
     assert_eq!(s.happiness, 75.0);
     assert_eq!(s.affection, 55.0);
@@ -332,8 +332,8 @@ fn response_hint_exposed_after_processing() {
     let base = temp_base("hint");
     let now = utc("2026-12-07T12:00:00.000Z");
     let engine = emotion_at(&base, "hint", now);
-    engine.process_message_at("最近特别焦虑，不知道怎么办", now);
-    let hint = engine.get_response_hint();
+    engine.process_message_at("hint", "最近特别焦虑，不知道怎么办", now);
+    let hint = engine.get_response_hint("hint");
     assert!(hint.contains("我理解得对吗"), "hint={}", hint);
 }
 
@@ -345,16 +345,13 @@ fn two_characters_do_not_share_state() {
     let base = temp_base("isolation");
     let now = utc("2026-12-07T12:00:00.000Z");
     let engine = Emotion::with_base(base.clone());
-    engine.set_character("charA");
-    let a = engine.process_message_at("爱你", now);
+    let a = engine.process_message_at("charA", "爱你", now);
     assert_eq!(a.happiness, 90.0);
 
-    engine.set_character("charB");
-    let b = engine.process_message_at("你好", now);
+    let b = engine.process_message_at("charB", "你好", now);
     assert_eq!(b.happiness, 70.0, "charB 必须拿到自己的初始状态");
 
-    engine.set_character("charA");
-    assert_eq!(engine.get_state().happiness, 90.0, "切回 charA 不应串到 charB");
+    assert_eq!(engine.get_state("charA").happiness, 90.0, "切回 charA 不应串到 charB");
     assert!(base.join("charA.json").is_file());
     assert!(base.join("charB.json").is_file());
 }
@@ -367,8 +364,7 @@ fn json_roundtrip_preserves_state_and_events() {
     let base = temp_base("roundtrip");
     let now = utc("2026-12-07T12:00:00.000Z");
     let engine = Emotion::with_base(base.clone());
-    engine.set_character("rt");
-    let saved = engine.process_message_at("爱你", now);
+    let saved = engine.process_message_at("rt", "爱你", now);
     assert_eq!(saved.happiness, 90.0);
 
     let raw = fs::read_to_string(base.join("rt.json")).unwrap();
@@ -384,8 +380,7 @@ fn json_roundtrip_preserves_state_and_events() {
     assert!(value.get("state").unwrap().get("missLevel").is_some());
 
     let reloaded = Emotion::with_base(base);
-    reloaded.set_character("rt");
-    let state = reloaded.get_state();
+    let state = reloaded.get_state("rt");
     assert_eq!(state.happiness, saved.happiness);
     assert_eq!(state.sadness, saved.sadness);
     assert_eq!(state.current_mood, saved.current_mood);
@@ -436,7 +431,7 @@ fn legacy_twenty_one_json_files_load() {
     let engine = Emotion::with_base(base);
     for i in 0..21 {
         let id = format!("char_{}", i);
-        engine.set_character(&id);
+        let _ = engine.get_state(&id);
         let guard = engine.inner.lock().unwrap();
         let ce = guard.characters.get(&id).unwrap();
         assert!((ce.state.happiness - (60.0 + i as f64)).abs() < 1e-9, "{}", id);
@@ -457,7 +452,7 @@ fn trait_entry_uses_local_recognition_not_learning_stub() {
     // 断言只验证「识别走本地 analyze_user_emotion 而非 learning 桩」这一件事。
     let engine = emotion_at(&base, "trait", Utc::now());
     let learning_stub_output = EmotionalState::default(); // learning 桩的全默认值
-    let s = EmotionStub::process_message(&engine, "我好难过", &learning_stub_output);
+    let s = EmotionStub::process_message(&engine, "trait-char", "我好难过", &learning_stub_output);
     // "难过" → 悲伤 → userEmotion=sad → sadness +5, affection +2
     assert_eq!(s.sadness, 15.0);
     assert_eq!(s.affection, 52.0);
@@ -474,27 +469,25 @@ fn doubao_state_and_hint_survive_engine_restart() {
 
     // 第一轮：倾诉情绪 → 进入 LABEL，生成共情话术
     let engine = Emotion::with_base(base.clone());
-    engine.set_character("dp");
-    let _ = engine.process_message_at("我今天真的好难过", t0);
-    let before = engine.doubao_state();
+    let _ = engine.process_message_at("dp", "我今天真的好难过", t0);
+    let before = engine.doubao_state("dp");
     assert_eq!(before.stage, "LABEL", "倾诉后应进入 LABEL");
-    let hint_before = engine.get_response_hint();
+    let hint_before = engine.get_response_hint("dp");
     assert!(!hint_before.is_empty(), "应生成共情话术");
 
     // 模拟下一轮对话：全新引擎实例（chat_send 每轮 ChatEngine::default()）
     let reloaded = Emotion::with_base(base);
-    reloaded.set_character("dp");
-    let after = reloaded.doubao_state();
+    let after = reloaded.doubao_state("dp");
     assert_eq!(after.stage, before.stage, "三态机阶段必须跨轮保留");
     assert_eq!(after.label, before.label, "情绪标签必须跨轮保留");
     assert!((after.intensity - before.intensity).abs() < 1e-9, "强度必须跨轮保留");
-    assert_eq!(reloaded.get_response_hint(), hint_before, "共情话术必须跨轮保留");
+    assert_eq!(reloaded.get_response_hint("dp"), hint_before, "共情话术必须跨轮保留");
 
     // 第二轮：确认语 → 从恢复的 LABEL 推进到 SUPPORT
-    let s2 = reloaded.process_message_at("嗯，是的", t1);
+    let s2 = reloaded.process_message_at("dp", "嗯，是的", t1);
     let _ = s2;
-    assert_eq!(reloaded.doubao_state().stage, "SUPPORT", "确认后应推进到 SUPPORT");
-    assert!(reloaded.doubao_state().confirmed, "确认标志应为 true");
+    assert_eq!(reloaded.doubao_state("dp").stage, "SUPPORT", "确认后应推进到 SUPPORT");
+    assert!(reloaded.doubao_state("dp").confirmed, "确认标志应为 true");
 }
 
 #[test]
@@ -515,9 +508,8 @@ fn legacy_json_without_doubao_defaults_to_listen() {
     }"#;
     fs::write(base.join("old.json"), legacy).unwrap();
     let engine = Emotion::with_base(base);
-    engine.set_character("old");
-    let st = engine.doubao_state();
+    let st = engine.doubao_state("old");
     assert_eq!(st.stage, "LISTEN", "旧文件缺失 doubao 应默认 LISTEN");
-    assert_eq!(engine.get_response_hint(), "", "旧文件缺失 hint 应默认空串");
-    assert_eq!(engine.get_state().happiness, 70.0, "旧状态仍须正确加载");
+    assert_eq!(engine.get_response_hint("old"), "", "旧文件缺失 hint 应默认空串");
+    assert_eq!(engine.get_state("old").happiness, 70.0, "旧状态仍须正确加载");
 }

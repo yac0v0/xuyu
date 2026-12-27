@@ -685,6 +685,7 @@ export function PluginCenter(): React.JSX.Element {
                     <div className="plugin-card__meta">
                       {plugin.author || '匿名作者'} · v{plugin.version}
                       {plugin.local && <span className="plugin-card__local">本地</span>}
+                      {plugin.trustBadge && <span className="plugin-card__local">{plugin.trustBadge}</span>}
                     </div>
                     <div className="plugin-card__desc">{plugin.description || '这个插件没有写说明。'}</div>
                     <div className="plugin-card__actions">

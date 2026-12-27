@@ -187,6 +187,7 @@ export function ModelConfigFields({
           value={value.provider}
           onChange={(e) => handleProviderChange(e.target.value)}
         >
+          <option value="">未绑定（请选择服务商）</option>
           {Object.entries(PROVIDERS).map(([key, cfg]) => (
             <option key={key} value={key}>{cfg.name}</option>
           ))}

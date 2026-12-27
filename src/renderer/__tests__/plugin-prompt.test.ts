@@ -82,3 +82,15 @@ describe('assemblePersona', () => {
     expect(result.appliedPackIds).toEqual([])
   })
 })
+
+import { mergePromptPackIds } from '../stores/pluginStore'
+
+describe('mergePromptPackIds hybrid 作用域', () => {
+  it('全局→每朋友→chips，同包重复只注入一次且靠后作用域定位', () => {
+    expect(mergePromptPackIds(['g1', 'shared', 'g2'], ['f1', 'shared'], ['c1', 'f1']))
+      .toEqual(['g1', 'g2', 'shared', 'c1', 'f1'])
+  })
+  it('无全局时每朋友原样生效（零迁移）', () => {
+    expect(mergePromptPackIds([], ['a', 'b'])).toEqual(['a', 'b'])
+  })
+})

@@ -1,12 +1,13 @@
-// Token 估算与上下文窗口：只用于界面提醒，不参与请求计费。
-// 服务商回传真实 usage 时优先用真实值；没有时按字符估算（中文约 1 字 1 token，
-// 英文/符号约 4 字符 1 token），并在界面标 ≈ 号。
+// Token 口径（与手机版对齐）：只认 API 回传的 usage，永不本地估算冒充用量。
+// estimate* 仅供 contextCompress 内部预算触发，禁止进任何用量展示。
 
 export interface TokenUsage {
   promptTokens: number
   completionTokens: number
   totalTokens: number
-  /** true 表示按字符估算，不是服务商返回的真实用量 */
+  /** 缓存命中，只进占用明细 */
+  cachedTokens?: number
+  /** 历史消息里的旧估算标记：展示时隐藏，不再新产生 */
   estimated?: boolean
 }
 
@@ -110,10 +111,17 @@ export function formatTokensExact(value: number): string {
 export function usageFromMetadata(metadata: Record<string, unknown> | undefined): TokenUsage | null {
   const raw = metadata?.usage as Partial<TokenUsage> | undefined
   if (!raw || typeof raw.totalTokens !== 'number') return null
+  // 历史估算用量不展示（只认 API usage）
+  if (raw.estimated) return null
   return {
     promptTokens: Number(raw.promptTokens) || 0,
     completionTokens: Number(raw.completionTokens) || 0,
     totalTokens: Number(raw.totalTokens) || 0,
-    estimated: Boolean(raw.estimated)
+    cachedTokens: typeof raw.cachedTokens === 'number' ? raw.cachedTokens : undefined
   }
+}
+
+/** 每朋友占用账本键：最近一轮真实 usage 按 characterId 存 kv，互不串。 */
+export function usageLedgerKey(characterId: string): string {
+  return `usage-ledger-${characterId}`
 }

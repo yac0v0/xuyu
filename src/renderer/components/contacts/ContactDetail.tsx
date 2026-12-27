@@ -6,7 +6,7 @@ import { PROVIDERS, isCustomProvider } from '@shared/constants'
 import { useContactStore } from '../../stores/contactStore'
 import { useChatListStore } from '../../stores/chatListStore'
 import { useChatSessionStore } from '../../stores/chatSessionStore'
-import { usePluginStore, promptPlugins, type PluginInfo } from '../../stores/pluginStore'
+import { usePluginStore, promptPlugins, loadGlobalPromptPackIds, saveGlobalPromptPackIds, type PluginInfo } from '../../stores/pluginStore'
 import { confirmAction } from '../../stores/confirmStore'
 import { invalidateCharacterConfigCache } from '../../hooks/useChat'
 import { kvSetSync } from '../../ipc/storage'
@@ -49,7 +49,7 @@ interface Draft {
 
 const EMPTY_DRAFT: Draft = {
   name: '',
-  provider: 'deepseek',
+  provider: '',
   model: '',
   apiKey: '',
   baseUrl: '',
@@ -169,6 +169,19 @@ export function ContactDetail(): React.JSX.Element | null {
   const forkPack = usePluginStore((s) => s.forkPack)
   const exportPack = usePluginStore((s) => s.exportPack)
   const [packIds, setPackIds] = useState<string[]>([])
+  const [globalPackIds, setGlobalPackIds] = useState<string[]>([])
+  useEffect(() => {
+    void loadGlobalPromptPackIds().then(setGlobalPackIds)
+  }, [])
+  const toggleGlobalPack = (id: string): void => {
+    const next = globalPackIds.includes(id)
+      ? globalPackIds.filter((item) => item !== id)
+      : [...globalPackIds, id]
+    setGlobalPackIds(next)
+    void saveGlobalPromptPackIds(next).then(setGlobalPackIds).catch(() => {
+      void loadGlobalPromptPackIds().then(setGlobalPackIds)
+    })
+  }
   const [packBusy, setPackBusy] = useState('')
   const [packError, setPackError] = useState('')
   const [packEditor, setPackEditor] = useState<{ id?: string; name: string; rules: string; order: number } | null>(null)
@@ -422,7 +435,7 @@ export function ContactDetail(): React.JSX.Element | null {
     const data = charData || {}
     setDraft({
       name: String(data.name ?? session?.name ?? ''),
-      provider: String(data.provider ?? 'deepseek'),
+      provider: String(data.provider ?? ''),
       model: String(data.model ?? ''),
       apiKey: String(data.apiKey ?? ''),
       baseUrl: String(data.baseUrl ?? ''),
@@ -449,8 +462,8 @@ export function ContactDetail(): React.JSX.Element | null {
     }
     const provider = draft.provider
     const custom = isCustomProvider(provider)
-    const model = draft.model.trim() || (custom ? '' : (PROVIDERS[provider]?.defaultModel || ''))
-    if (!model) {
+    const model = draft.model.trim()
+    if (provider && !model) {
       setSaveError('请填写模型名称')
       return
     }
@@ -475,8 +488,8 @@ export function ContactDetail(): React.JSX.Element | null {
         id: selectedContactId,
         updates: {
           name,
-          provider,
-          model,
+          provider: provider || null,
+          model: model || null,
           baseUrl: baseUrl || null,
           apiKey: draft.apiKey.trim() || null,
           traits: parseTraits(draft.traits),
@@ -682,6 +695,7 @@ export function ContactDetail(): React.JSX.Element | null {
                   value={draft.provider}
                   onChange={(e) => handleProviderChange(e.target.value)}
                 >
+                  <option value="">未绑定（请选择服务商）</option>
                   {Object.entries(PROVIDERS).map(([key, cfg]) => (
                     <option key={key} value={key}>{cfg.name}</option>
                   ))}
@@ -929,7 +943,7 @@ export function ContactDetail(): React.JSX.Element | null {
         <div className="contact-detail__section">
           <div className="contact-detail__section-title">人格补丁</div>
           <p className="contact-detail__hint">
-            只影响当前角色。拼 prompt 顺序：人设 → 已启用补丁（按 order）→ 基础规则，基础规则永远最后。
+            勾选=只影响当前朋友；「全局」=对所有朋友生效。拼 prompt 顺序：人设 → 全局补丁 → 当前朋友补丁 → 本轮临时插入 → 基础规则。
           </p>
 
           {/* 2026-12-12：从人设导出人格补丁包（.xuyu-plugin，prompt 类型） */}
@@ -972,6 +986,15 @@ export function ContactDetail(): React.JSX.Element | null {
                       onChange={() => togglePack(plugin.id)}
                     />
                     <span className="pack-row__name">{plugin.prompt?.name || plugin.name}</span>
+                    <button
+                      type="button"
+                      className={`pack-row__btn ${globalPackIds.includes(plugin.id) ? 'pack-row__btn--on' : ''}`}
+                      aria-pressed={globalPackIds.includes(plugin.id)}
+                      title="全局作用域：对所有朋友生效（不进单朋友分享包）"
+                      onClick={(event) => { event.preventDefault(); toggleGlobalPack(plugin.id) }}
+                    >
+                      全局{globalPackIds.includes(plugin.id) ? '开' : '关'}
+                    </button>
                     {plugin.local && <span className="pack-row__tag">本地</span>}
                     {!plugin.enabled && <span className="pack-row__tag pack-row__tag--off">未启用</span>}
                   </label>

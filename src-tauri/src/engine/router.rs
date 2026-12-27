@@ -61,16 +61,25 @@ fn endpoint(request: &ChatRequest) -> Result<(String, String), String> {
 }
 
 fn request_body(request: &ChatRequest, stream: bool) -> Value {
-    json!({
+    request_body_with_usage(request, stream, true)
+}
+
+fn request_body_with_usage(request: &ChatRequest, stream: bool, include_usage: bool) -> Value {
+    let mut body = json!({
         "model": request.model,
         "messages": request.messages,
-        "temperature": request.sampling.temperature,
+        "temperature": request.temperature,
         "top_p": round2(request.sampling.top_p),
         "max_tokens": request.max_tokens,
         "frequency_penalty": request.sampling.frequency_penalty,
         "presence_penalty": request.sampling.presence_penalty,
         "stream": stream
-    })
+    });
+    if stream && include_usage {
+        // Token 只认 API usage：流式必须显式请求商家回传 usage。
+        body["stream_options"] = json!({ "include_usage": true });
+    }
+    body
 }
 
 fn client() -> Result<Client, String> {
@@ -86,6 +95,9 @@ pub struct TokenUsage {
     pub prompt_tokens: u64,
     pub completion_tokens: u64,
     pub total_tokens: u64,
+    /// 缓存命中（只进占用明细，不进气泡主数）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_tokens: Option<u64>,
 }
 
 fn parse_usage(value: &Value) -> Option<TokenUsage> {
@@ -107,10 +119,17 @@ fn parse_usage(value: &Value) -> Option<TokenUsage> {
     if prompt == 0 && completion == 0 && total == 0 {
         return None;
     }
+    let cached = usage
+        .get("prompt_tokens_details")
+        .and_then(|d| d.get("cached_tokens"))
+        .or_else(|| usage.get("prompt_cache_hit_tokens"))
+        .or_else(|| usage.get("cached_tokens"))
+        .and_then(Value::as_u64);
     Some(TokenUsage {
         prompt_tokens: prompt,
         completion_tokens: completion,
         total_tokens: total,
+        cached_tokens: cached,
     })
 }
 
@@ -165,7 +184,7 @@ fn parse_sse_line(line: &str) -> (Option<String>, Option<String>, bool, Option<T
 
 /// 流式调用：每解析出一个增量就通过 tx 推送（正文与思考过程分开），
 /// 返回完整正文与 token 用量。
-/// 用量只在服务商于流里回传 usage 时才有值；没有时由前端按字符估算。
+/// 用量只认服务商回传的 usage；没有回传就是没有，前端不估算冒充。
 pub async fn chat_stream(
     request: &ChatRequest,
     tx: UnboundedSender<ModelDelta>,
@@ -173,18 +192,30 @@ pub async fn chat_stream(
     let (url, api_key) = endpoint(request)?;
     // 本地中转站（custom）常免密，只填 baseUrl 不填 key；此时不发 Authorization，
     // 避免个别严格网关对 "Bearer " 空头直接拒绝。这里与 provider_models/probe 保持一致。
-    let mut builder = client()?
-        .post(url)
-        .header("Content-Type", "application/json");
-    if !api_key.is_empty() {
-        builder = builder.header("Authorization", format!("Bearer {}", api_key));
-    }
-    let response = builder
-        .json(&request_body(request, true))
-        .send()
+    let send_once = |include_usage: bool| {
+        let mut builder = client()
+            .expect("client")
+            .post(url.clone())
+            .header("Content-Type", "application/json");
+        if !api_key.is_empty() {
+            builder = builder.header("Authorization", format!("Bearer {}", api_key));
+        }
+        builder.json(&request_body_with_usage(request, true, include_usage)).send()
+    };
+    let mut response = send_once(true)
         .await
         .map_err(|error| format!("API 调用失败: {}", error))?;
-
+    if response.status().as_u16() == 400 {
+        // 个别商家不支持 stream_options 直接 400：去掉后重试一次（用量缺失也不估算）。
+        let text = response.text().await.unwrap_or_default();
+        if text.contains("stream_options") || text.contains("include_usage") {
+            response = send_once(false)
+                .await
+                .map_err(|error| format!("API 调用失败: {}", error))?;
+        } else {
+            return Err(format!("API 调用失败: 400 {}", text));
+        }
+    }
     if !response.status().is_success() {
         let status = response.status();
         let text = response.text().await.unwrap_or_default();

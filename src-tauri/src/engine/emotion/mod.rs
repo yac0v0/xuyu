@@ -29,7 +29,6 @@ const LOVE_WORDS: [&str; 5] = ["爱你", "喜欢你", "想你", "爱", "喜欢"]
 const SILENCE_MINUTES: f64 = 120.0;
 const RECONCILE_MINUTES: f64 = 30.0;
 const MAX_EVENTS: usize = 50;
-const DEFAULT_CHARACTER: &str = "default";
 
 fn iso(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Millis, true)
@@ -171,11 +170,10 @@ impl CharacterEmotion {
 
 struct EmotionInner {
     characters: HashMap<String, CharacterEmotion>,
-    current: String,
 }
 
-/// ChatEngine 是全局单例，trait 无 character_id —— 内部按角色分片，
-/// set_character() 只切换当前角色，状态互不串。
+/// 内部按朋友分片，所有入口显式传 friend_id，无全局 current 指针，
+/// 两朋友并发发送不串话。
 pub struct Emotion {
     inner: Mutex<EmotionInner>,
     base: PathBuf,
@@ -198,7 +196,6 @@ impl Emotion {
         Self {
             inner: Mutex::new(EmotionInner {
                 characters: HashMap::new(),
-                current: DEFAULT_CHARACTER.to_string(),
             }),
             base,
         }
@@ -216,32 +213,18 @@ impl Emotion {
         guard.characters.get_mut(id).expect("character slot must exist")
     }
 
-    pub fn current_character(&self) -> String {
-        self.lock().current.clone()
-    }
-
-    /// 绑定当前角色（chat_engine.rs send 流程开头调用，早于 process_message）。
-    pub fn set_character(&self, id: &str) {
-        let mut guard = self.lock();
-        guard.current = id.to_string();
-        if !guard.characters.contains_key(id) {
-            let loaded = self.load_character(id);
-            guard.characters.insert(id.to_string(), loaded);
-        }
-    }
-
     // ---- 入口 -------------------------------------------------------------
     /// 本地入口（不遮蔽 trait 的 process_message 两参数签名）。
-    pub fn process_message_local(&self, content: &str) -> EmotionalState {
-        self.process_message_at(content, Utc::now())
+    pub fn process_message_local(&self, friend_id: &str, content: &str) -> EmotionalState {
+        self.process_message_at(friend_id, content, Utc::now())
     }
 
     /// 识别层在本地运行；learning 桩返回的 _emotion 由 trait impl 忽略。
     /// 关键词规则（爱意）与识别层映射的 userEmotion 规则叠加，不互相覆盖。
-    pub fn process_message_at(&self, content: &str, now: DateTime<Utc>) -> EmotionalState {
+    pub fn process_message_at(&self, friend_id: &str, content: &str, now: DateTime<Utc>) -> EmotionalState {
         let signal = analyze_user_emotion(content);
         let user_emotion = signal.user_emotion();
-        let id = self.current_character();
+        let id = friend_id.to_string();
 
         let mut guard = self.lock();
         let ce = self.ensure(&mut guard, &id);
@@ -301,15 +284,15 @@ impl Emotion {
         snapshot.state
     }
 
-    pub fn get_state(&self) -> EmotionalState {
-        let id = self.current_character();
+    pub fn get_state(&self, friend_id: &str) -> EmotionalState {
+        let id = friend_id.to_string();
         let mut guard = self.lock();
         self.ensure(&mut guard, &id).state.clone()
     }
 
     /// 通过 trait 暴露给 chat_engine 的生成层提示（可在下一轮 prompt 使用）。
-    pub fn get_response_hint(&self) -> String {
-        let id = self.current_character();
+    pub fn get_response_hint(&self, friend_id: &str) -> String {
+        let id = friend_id.to_string();
         let guard = self.lock();
         guard
             .characters
@@ -318,8 +301,8 @@ impl Emotion {
             .unwrap_or_default()
     }
 
-    pub fn doubao_state(&self) -> DoubaoState {
-        let id = self.current_character();
+    pub fn doubao_state(&self, friend_id: &str) -> DoubaoState {
+        let id = friend_id.to_string();
         let guard = self.lock();
         guard
             .characters
@@ -329,12 +312,12 @@ impl Emotion {
     }
 
     // ---- 吵架 / 和好 -------------------------------------------------------
-    pub fn start_fighting(&self) {
-        self.start_fighting_at(Utc::now());
+    pub fn start_fighting(&self, friend_id: &str) {
+        self.start_fighting_at(friend_id, Utc::now());
     }
 
-    pub fn start_fighting_at(&self, now: DateTime<Utc>) {
-        let id = self.current_character();
+    pub fn start_fighting_at(&self, friend_id: &str, now: DateTime<Utc>) {
+        let id = friend_id.to_string();
         let mut guard = self.lock();
         let ce = self.ensure(&mut guard, &id);
         ce.reconciliation.is_fighting = true;
@@ -345,12 +328,12 @@ impl Emotion {
         self.save_character(&id, &snapshot);
     }
 
-    pub fn should_reconcile(&self) -> bool {
-        self.should_reconcile_at(Utc::now())
+    pub fn should_reconcile(&self, friend_id: &str) -> bool {
+        self.should_reconcile_at(friend_id, Utc::now())
     }
 
-    pub fn should_reconcile_at(&self, now: DateTime<Utc>) -> bool {
-        let id = self.current_character();
+    pub fn should_reconcile_at(&self, friend_id: &str, now: DateTime<Utc>) -> bool {
+        let id = friend_id.to_string();
         let mut guard = self.lock();
         let ce = self.ensure(&mut guard, &id);
         if !ce.reconciliation.is_fighting || ce.state.anger <= 60.0 {
@@ -364,12 +347,12 @@ impl Emotion {
         minutes > RECONCILE_MINUTES
     }
 
-    pub fn reconcile(&self) {
-        self.reconcile_at(Utc::now());
+    pub fn reconcile(&self, friend_id: &str) {
+        self.reconcile_at(friend_id, Utc::now());
     }
 
-    pub fn reconcile_at(&self, now: DateTime<Utc>) {
-        let id = self.current_character();
+    pub fn reconcile_at(&self, friend_id: &str, now: DateTime<Utc>) {
+        let id = friend_id.to_string();
         let mut guard = self.lock();
         let ce = self.ensure(&mut guard, &id);
         ce.reconciliation.is_fighting = false;
@@ -505,29 +488,19 @@ fn state_from_persisted(p: &PersistedState) -> EmotionalState {
 // trait 接线：签名保持原样；learning 桩保持空实现。
 // ---------------------------------------------------------------------------
 impl EmotionStub for Emotion {
-    fn set_character(&self, id: &str) {
-        Emotion::set_character(self, id);
+    fn process_message(&self, friend_id: &str, content: &str, _emotion: &EmotionalState) -> EmotionalState {
+        Emotion::process_message_local(self, friend_id, content)
     }
-
-    fn process_message(&self, _content: &str, _emotion: &EmotionalState) -> EmotionalState {
-        // learning 桩返回全默认 EmotionalState，不能提供 userEmotion；
-        // 本地 analyze_user_emotion() 在 process_message_at 内完成识别。
-        Emotion::process_message_local(self, _content)
+    fn should_reconcile(&self, friend_id: &str) -> bool {
+        Emotion::should_reconcile(self, friend_id)
     }
-
-    fn should_reconcile(&self) -> bool {
-        Emotion::should_reconcile(self)
+    fn reconcile(&self, friend_id: &str) {
+        Emotion::reconcile(self, friend_id)
     }
-
-    fn reconcile(&self) {
-        Emotion::reconcile(self)
+    fn get_state(&self, friend_id: &str) -> EmotionalState {
+        Emotion::get_state(self, friend_id)
     }
-
-    fn get_state(&self) -> EmotionalState {
-        Emotion::get_state(self)
-    }
-
-    fn get_response_hint(&self) -> String {
-        Emotion::get_response_hint(self)
+    fn get_response_hint(&self, friend_id: &str) -> String {
+        Emotion::get_response_hint(self, friend_id)
     }
 }

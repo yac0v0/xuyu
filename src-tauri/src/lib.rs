@@ -131,7 +131,13 @@ pub fn run() {
             // 2.0.0：TTS 语音线（SAPI 默认 + 云端可选）
             commands::tts::tts_voices,
             commands::tts::tts_speak,
-            commands::tts::tts_stop
+            commands::tts::tts_stop,
+            commands::backup::backup_scan,
+            commands::backup::backup_export,
+            commands::backup::backup_preview,
+            commands::backup::backup_import,
+            commands::backup::prompt_pack_scope_get,
+            commands::backup::prompt_pack_scope_set
         ])
         .build(tauri::generate_context!())
         .expect("絮语 Xuyu 应用启动失败");

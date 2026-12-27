@@ -43,7 +43,10 @@ pub(crate) fn default_max_tokens() -> u64 {
 pub struct ModelsConfig {
     #[serde(default)]
     pub providers: HashMap<String, ProviderConfig>,
-    pub default: DefaultModel,
+    /// 旧 models.yaml 的全局默认段：只读兼容（迁移回填用），新口径无全局默认，
+    /// 缺段不再解析失败。
+    #[serde(default)]
+    pub default: Option<DefaultModel>,
 }
 
 fn resolve_env(value: &str) -> String {
@@ -76,4 +79,28 @@ pub fn get_provider(name: &str) -> Result<ProviderConfig, String> {
         .get(name)
         .cloned()
         .ok_or_else(|| format!("未知的模型提供商: {}", name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn models_yaml_without_default_parses() {
+        let cfg: ModelsConfig = serde_yaml::from_str(
+            "providers:\n  deepseek:\n    name: DeepSeek\n    baseUrl: https://api.deepseek.com/v1\n    models: [deepseek-chat]\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.providers.len(), 1);
+        assert!(cfg.default.is_none(), "无全局默认段应可解析");
+    }
+
+    #[test]
+    fn legacy_models_yaml_with_default_still_parses() {
+        let cfg: ModelsConfig = serde_yaml::from_str(
+            "providers: {}\ndefault:\n  provider: deepseek\n  model: deepseek-chat\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.default.unwrap().provider, "deepseek");
+    }
 }

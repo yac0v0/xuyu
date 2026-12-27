@@ -4,7 +4,6 @@
 use chrono::Utc;
 use xuyu_tauri_lib::engine::emotion::Emotion;
 use xuyu_tauri_lib::engine::memory::{Memory, RawMessage};
-use xuyu_tauri_lib::engine::stubs::MemoryStub;
 use xuyu_tauri_lib::store::json_store;
 use xuyu_tauri_lib::store::paths;
 use serde_json::Value;
@@ -62,10 +61,8 @@ fn memory_rwlock_concurrent_writes_are_lossless_and_isolated() {
 
     assert_eq!(memory.raw_len("alpha"), 40);
     assert_eq!(memory.raw_len("beta"), 40);
-    memory.set_character("alpha");
-    let alpha = memory.context("随便问一句吗？");
-    memory.set_character("beta");
-    let beta = memory.context("随便问一句吗？");
+    let alpha = memory.context("alpha", "随便问一句吗？");
+    let beta = memory.context("beta", "随便问一句吗？");
     assert!(alpha.recent_messages.iter().all(|line| line.starts_with("user: alpha-")));
     assert!(beta.recent_messages.iter().all(|line| line.starts_with("user: beta-")));
 }
@@ -74,9 +71,8 @@ fn memory_rwlock_concurrent_writes_are_lossless_and_isolated() {
 fn memory_rwlock_supports_concurrent_readers() {
     let base = fresh_dir("moli-concurrent-read");
     let memory = Arc::new(Memory::with_base(base));
-    memory.set_character("reader");
     for index in 0..20 {
-        memory.record("user", &format!("消息-{}", index));
+        memory.record("reader", "user", &format!("消息-{}", index));
     }
 
     let mut handles = Vec::new();
@@ -84,7 +80,7 @@ fn memory_rwlock_supports_concurrent_readers() {
         let memory = memory.clone();
         handles.push(thread::spawn(move || {
             for _ in 0..20 {
-                let ctx = memory.context("消息-1 是什么？");
+                let ctx = memory.context("reader", "消息-1 是什么？");
                 assert!(!ctx.recent_messages.is_empty());
             }
         }));
@@ -107,10 +103,9 @@ fn emotion_atomic_write_and_two_role_concurrency_do_not_bleed() {
         let base = base.clone();
         handles.push(thread::spawn(move || {
             let emotion = Emotion::with_base(base);
-            emotion.set_character(role);
             for _ in 0..8 {
-                emotion.process_message_at(content, Utc::now());
-                assert!(!emotion.get_response_hint().is_empty(), "hint 必须可持续读取");
+                emotion.process_message_at(role, content, Utc::now());
+                assert!(!emotion.get_response_hint(role).is_empty(), "hint 必须可持续读取");
             }
         }));
     }
@@ -127,10 +122,8 @@ fn emotion_atomic_write_and_two_role_concurrency_do_not_bleed() {
     }
 
     let sad = Emotion::with_base(base.clone());
-    sad.set_character("sad-role");
     let happy = Emotion::with_base(base);
-    happy.set_character("happy-role");
-    assert_ne!(sad.get_state().sadness, happy.get_state().sadness);
+    assert_ne!(sad.get_state("sad-role").sadness, happy.get_state("happy-role").sadness);
 }
 
 #[test]

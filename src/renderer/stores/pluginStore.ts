@@ -25,6 +25,11 @@ export interface PluginInfo {
   enabled: boolean
   local: boolean
   path: string
+  /** 信任三级（第3批）：桌面旧格式恒 unverified·受限 */
+  trust?: string
+  trustBadge?: string
+  restricted?: boolean
+  autoUpdateAllowed?: boolean
   prompt?: { name: string; rules: string; order: number }
 }
 
@@ -304,6 +309,44 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
     return result?.path || ''
   }
 }))
+
+/** hybrid 作用域合并：全局（按序）→ 每朋友（按序）→ chips 临时插入（按序）；
+ * 同包重复只注入一次，位置以更靠后的作用域为准（每朋友优先于全局，chips 最后）。 */
+export function mergePromptPackIds(
+  globalIds: string[],
+  friendIds: string[],
+  chipIds: string[] = []
+): string[] {
+  const out: string[] = []
+  const push = (ids: string[], later: string[][]): void => {
+    for (const id of ids) {
+      if (!id || out.includes(id)) continue
+      if (later.some((list) => list.includes(id))) continue
+      out.push(id)
+    }
+  }
+  push(globalIds, [friendIds, chipIds])
+  push(friendIds, [chipIds])
+  push(chipIds, [])
+  return out
+}
+
+/** 读全局作用域启用列表（global/prompt-pack-scope.json）；读不到按空全局。 */
+export async function loadGlobalPromptPackIds(): Promise<string[]> {
+  try {
+    const raw = await window.electronAPI?.invoke('prompt-pack-scope:get')
+    const ids = (raw as { globalPackIds?: unknown } | null)?.globalPackIds
+    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+export async function saveGlobalPromptPackIds(ids: string[]): Promise<string[]> {
+  const raw = await window.electronAPI?.invoke('prompt-pack-scope:set', { globalPackIds: ids })
+  const saved = (raw as { globalPackIds?: unknown } | null)?.globalPackIds
+  return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : ids
+}
 
 /** 把角色启用的 pack id 解析成可拼 prompt 的内容，忽略已卸载/被停用的包。 */
 export function resolvePromptPacks(ids: string[]): PromptPackLike[] {

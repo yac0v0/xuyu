@@ -398,8 +398,8 @@ function CreateCharacterDialog({ onClose, onCreated }: {
   const [avatar, setAvatar] = useState('🌸')
   const [template, setTemplate] = useState('gentle')
   const [modelConfig, setModelConfig] = useState<ModelFieldValue>({
-    provider: 'deepseek',
-    model: PROVIDERS.deepseek?.defaultModel ?? 'deepseek-chat',
+    provider: '',
+    model: '',
     customModel: '',
     apiKey: '',
     baseUrl: '',
@@ -445,6 +445,10 @@ function CreateCharacterDialog({ onClose, onCreated }: {
 
   const handleCreate = async (): Promise<void> => {
     if (!name.trim() || creating) return
+    if (!modelConfig.provider || !resolvedModelOf(modelConfig)) {
+      setCreateError('请为这个朋友选择服务商与模型（每朋友绑定一个，无全局默认）')
+      return
+    }
     const normalizedKey = modelConfig.apiKey.trim()
     if (normalizedKey && !/^[\x21-\x7e]+$/.test(normalizedKey)) {
       setCreateError('API Key 里不能有空格、换行或中文，也不要带引号；请重新粘贴')

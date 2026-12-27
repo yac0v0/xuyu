@@ -87,6 +87,12 @@ const ARG_NAMES: Record<string, string[]> = {
   'provider:models': ['params'],
   'provider:probe': ['params'],
   'provider:overrides': [],
+  'backup:scan': ['params'],
+  'backup:export': ['params'],
+  'backup:preview': ['params'],
+  'backup:import': ['params'],
+  'prompt-pack-scope:get': [],
+  'prompt-pack-scope:set': ['params'],
   ping: []
 }
 

@@ -370,3 +370,7 @@
 [data-components-hidden~="send"] [data-slot="send"] {
   display: none !important;
 }
+
+.input-area__chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 2px; }
+.input-area__chip { border: 1px solid var(--border, #ddd); background: transparent; color: inherit; border-radius: 999px; padding: 2px 10px; font-size: 12px; cursor: pointer; }
+.input-area__chip--on { background: var(--accent, #476b9c); color: #fff; border-color: transparent; }

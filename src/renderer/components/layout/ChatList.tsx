@@ -170,8 +170,8 @@ function CreateCharacterOverlay({ onClose, onCreated }: {
   const [background, setBackground] = useState('')
   const [customPersona, setCustomPersona] = useState('')
   const [modelConfig, setModelConfig] = useState<ModelFieldValue>({
-    provider: 'deepseek',
-    model: PROVIDERS.deepseek.defaultModel,
+    provider: '',
+    model: '',
     customModel: '',
     apiKey: '',
     baseUrl: '',
@@ -245,6 +245,10 @@ function CreateCharacterOverlay({ onClose, onCreated }: {
 
   const handleCreate = async (): Promise<void> => {
     if (!name.trim() || isCreating) return
+    if (!modelConfig.provider || !resolvedModelOf(modelConfig)) {
+      setCreateError('请为这个朋友选择服务商与模型（每朋友绑定一个，无全局默认）')
+      return
+    }
     const normalizedKey = modelConfig.apiKey.trim()
     if (normalizedKey && !/^[\x21-\x7e]+$/.test(normalizedKey)) {
       setCreateError('API Key 里不能有空格、换行或中文，也不要带引号；请重新粘贴')

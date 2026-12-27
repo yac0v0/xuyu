@@ -7,13 +7,13 @@ import { useChatListStore } from '../stores/chatListStore'
 import { useChatSessionStore } from '../stores/chatSessionStore'
 import { useUserStore } from '../stores/userStore'
 import { useUIStore } from '../stores/uiStore'
-import { resolvePromptPacks } from '../stores/pluginStore'
+import { resolvePromptPacks, mergePromptPackIds, loadGlobalPromptPackIds } from '../stores/pluginStore'
 import { assemblePersona } from '../lib/promptAssembly'
 import { resolveUserLocation } from '../lib/location'
-import { estimateMessagesTokens, estimateTokens, type TokenUsage } from '../lib/tokenUsage'
+import { usageLedgerKey, type TokenUsage } from '../lib/tokenUsage'
 import { extractMoneyActions } from '../lib/money'
 import { playNotifySound } from '../lib/notify'
-import { kvGet } from '../ipc/storage'
+import { kvGet, kvSetSync } from '../ipc/storage'
 import { loadCompressed, summaryAsHistoryEntry } from '../lib/contextCompress'
 import { resolveEmojiMarkers } from '../lib/inlineEmoji'
 import { splitReplySegments, SPLIT_MARKER } from '../lib/messageSplit'
@@ -166,12 +166,7 @@ export const deduplicateText = (text: string): string => {
   return result
 }
 
-// 默认角色配置 — DeepSeek 官方模型
-const DEFAULT_CHAR = {
-  id: 'default',
-  provider: 'deepseek',
-  model: 'deepseek-v4-flash'
-}
+// 无全局默认模型：每朋友绑定一个，未绑定时发送明确报错引导绑定。
 
 // 角色配置缓存。
 // 审计修复：原先每发一条消息都 invoke 一次 character:list，而 list 会序列化全部角色
@@ -232,7 +227,7 @@ export const useChat = (): {
   messages: Message[]
   isLoading: boolean
   /** 返回 true 表示消息已被接受（调用方可以清空输入框）；false 表示被锁或发送前就失败 */
-  sendMessage: (content: string, quoteMessageId?: string) => Promise<boolean>
+  sendMessage: (content: string, quoteMessageId?: string, chipPackIds?: string[]) => Promise<boolean>
   sendEmojiMessage: (emojiId: string, filePath: string) => void
   sendRedPacketMessage: (meta: RedPacketMeta) => void
   clearMessages: () => void
@@ -248,23 +243,26 @@ export const useChat = (): {
 
   const { updateLastMessage } = useChatListStore()
   const assistantIdRef = useRef<string | null>(null)
-  // 发送时估算的 prompt token（含人设/历史/本条），用于服务商不回传 usage 时兜底
-  const pendingPromptTokensRef = useRef<Map<string, number>>(new Map())
 
+  // Token 只认 API usage：商家没回传就没有用量，绝不本地估算冒充。
   const resolveUsage = (
-    id: string,
-    content: string,
-    data: { usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number } }
-  ): TokenUsage => {
-    const prompt = Number(data.usage?.promptTokens) || pendingPromptTokensRef.current.get(id) || 0
-    const completion = Number(data.usage?.completionTokens) || estimateTokens(content)
-    const total = Number(data.usage?.totalTokens) || prompt + completion
-    return {
+    ownerId: string,
+    data: { usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number; cachedTokens?: number } }
+  ): TokenUsage | null => {
+    if (!data.usage) return null
+    const prompt = Number(data.usage.promptTokens) || 0
+    const completion = Number(data.usage.completionTokens) || 0
+    const total = Number(data.usage.totalTokens) || prompt + completion
+    if (total <= 0) return null
+    const usage: TokenUsage = {
       promptTokens: prompt,
       completionTokens: completion,
       totalTokens: total,
-      estimated: !data.usage
+      cachedTokens: typeof data.usage.cachedTokens === 'number' ? data.usage.cachedTokens : undefined
     }
+    // 每朋友占用账本：最近一轮真实 usage 按 characterId 存，互不串
+    if (ownerId) kvSetSync(usageLedgerKey(ownerId), usage)
+    return usage
   }
 
   // 监听碎片事件（模块级去重，防止 StrictMode 重复注册）
@@ -285,7 +283,7 @@ export const useChat = (): {
         emojiFilePath?: string
         characterId?: string
         reasoning?: string
-        usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number }
+        usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number; cachedTokens?: number }
       }
 
       // 表情包消息：独立处理，不依赖 assistantIdRef
@@ -361,12 +359,11 @@ export const useChat = (): {
       // replace 模式：直接替换内容（人味儿处理后）
       if (data.replace) {
         const content = finalizeMoneyActions(ownerId, data.content || current?.content || '')
-        const usage = resolveUsage(id, content, data)
+        const usage = resolveUsage(ownerId, data)
         const lastText = emitReplySegments(ownerId, id, content)
         useChatStore.getState().updateMessage(id, {
-          metadata: { ...(current?.metadata ?? {}), usage }
+          metadata: usage ? { ...(current?.metadata ?? {}), usage } : (current?.metadata ?? {})
         }, ownerId)
-        pendingPromptTokensRef.current.delete(id)
         useChatListStore.getState().updateLastMessage(ownerId, lastText.length > 20 ? lastText.slice(0, 20) + '...' : lastText)
         return
       }
@@ -397,8 +394,6 @@ export const useChat = (): {
           type: 'text',
           characterId: ownerId
         })
-        const pending = pendingPromptTokensRef.current.get(id)
-        if (pending !== undefined) pendingPromptTokensRef.current.set(nextId, pending)
         assistantIdRef.current = nextId
         useChatStore.getState().updateMessage(nextId, { status: 'sending' }, ownerId)
         return
@@ -414,13 +409,12 @@ export const useChat = (): {
 
       // 最后一个碎片：分条拆分后写回，更新归属角色的聊天列表 lastMessage
       const lastText = emitReplySegments(ownerId, id, newContent)
+      const finalUsage = resolveUsage(ownerId, data)
       useChatStore.getState().updateMessage(id, {
-        metadata: {
-          ...(current?.metadata ?? {}),
-          usage: resolveUsage(id, newContent, data)
-        }
+        metadata: finalUsage
+          ? { ...(current?.metadata ?? {}), usage: finalUsage }
+          : (current?.metadata ?? {})
       }, ownerId)
-      pendingPromptTokensRef.current.delete(id)
       useChatListStore.getState().updateLastMessage(ownerId, lastText.length > 20 ? lastText.slice(0, 20) + '...' : lastText)
     }
 
@@ -431,7 +425,7 @@ export const useChat = (): {
     }
   }, []) // 空依赖，只注册一次
 
-  const sendMessage = async (content: string, quoteMessageId?: string): Promise<boolean> => {
+  const sendMessage = async (content: string, quoteMessageId?: string, chipPackIds: string[] = []): Promise<boolean> => {
     // 审计修复：用 getState() 实时读锁，不用渲染闭包里的旧 isLoading。
     // 同一帧内两次点击时闭包值都是 false，原实现会连发两条并让 chunk 串台。
     if (!content.trim() || useChatStore.getState().isLoading) return false
@@ -443,16 +437,18 @@ export const useChat = (): {
     const charId =
       useChatSessionStore.getState().currentSession?.id
       || useChatStore.getState().currentCharacterId
-      || DEFAULT_CHAR.id
+      || ''
 
     // 只拉一次角色列表，provider/model/persona 全从这里取（原先每发一条要拉两次）
-    let provider = DEFAULT_CHAR.provider
-    let model = DEFAULT_CHAR.model
+    let provider = ''
+    let model = ''
     let apiKey = ''
     let baseUrl = ''
     let persona = ''
     let personaCharName = ''
     let promptPacks: string[] = []
+    let temperature: number | undefined
+    let maxTokens: number | undefined
     let configError = ''
 
     try {
@@ -470,11 +466,20 @@ export const useChat = (): {
             (id): id is string => typeof id === 'string'
           )
         }
+        if (typeof charConfig.temperature === 'number') temperature = charConfig.temperature
+        if (typeof charConfig.maxTokens === 'number' && charConfig.maxTokens > 0) {
+          maxTokens = charConfig.maxTokens
+        }
       }
     } catch (error) {
       // 读不到角色配置时不能用默认 key 盲发，否则用户只会看到误导性的 401。
       configError = '角色配置读取失败，请检查角色设置后重试'
       console.warn('[chat] character:list failed:', error)
+    }
+
+    if (!charId) configError = '请先选择一个朋友'
+    else if (!configError && (!provider || !model)) {
+      configError = '该朋友未绑定模型：请在朋友详情里选择服务商与模型后再发送'
     }
 
     if (configError) {
@@ -490,11 +495,14 @@ export const useChat = (): {
     // 没有启用任何包时输出与 1.0.9 完全一致。
     // 2.2.15：地区识别——{{location}} 注入手动设置的位置（用户想设哪就是哪，纯本地零网络）。
     // 只在启用的提示词包里出现 {{location}} 时才解析。
+    // hybrid：全局作用域 → 每朋友启用 → chips 一次性临时插入（不落库）
+    const globalPackIds = await loadGlobalPromptPackIds()
+    const effectivePackIds = mergePromptPackIds(globalPackIds, promptPacks, chipPackIds)
     let locationText = ''
-    if (resolvePromptPacks(promptPacks).some((pack) => (pack.rules || '').includes('{{location}}'))) {
+    if (resolvePromptPacks(effectivePackIds).some((pack) => (pack.rules || '').includes('{{location}}'))) {
       locationText = (await resolveUserLocation()).text
     }
-    persona = assemblePersona(persona, resolvePromptPacks(promptPacks), {
+    persona = assemblePersona(persona, resolvePromptPacks(effectivePackIds), {
       char: personaCharName,
       user: useUserStore.getState().name || '',
       time: new Date(),
@@ -563,16 +571,6 @@ export const useChat = (): {
       summaryAsHistoryEntry(loadCompressed(charId))
     )
 
-    // 服务商不回传 usage 时，用（人设 + 历史 + 本条）估算输入 token
-    const promptEstimate = estimateMessagesTokens([
-      { role: 'system', content: persona },
-      ...history.map((item) => ({
-        role: String(item.role ?? ''),
-        content: String(item.content ?? '')
-      })),
-      { role: 'user', content }
-    ])
-
     addMessage({
       role: 'user',
       content,
@@ -588,7 +586,6 @@ export const useChat = (): {
       characterId: charId
     })
     assistantIdRef.current = assistantId
-    pendingPromptTokensRef.current.set(assistantId, promptEstimate)
 
     try {
       const result = await window.electronAPI?.invoke('chat:send', {
@@ -598,6 +595,8 @@ export const useChat = (): {
         model,
         apiKey,
         baseUrl,
+        temperature,
+        maxTokens,
         history,
         persona,
         quoteContent: quoteMeta?.quotedContent as string | undefined,
@@ -659,13 +658,13 @@ export const useChat = (): {
     } finally {
       setLoading(false)
       assistantIdRef.current = null
-      pendingPromptTokensRef.current.delete(assistantId)
     }
     return true
   }
 
   const sendEmojiMessage = (emojiId: string, filePath: string): void => {
-    const charId = useChatStore.getState().currentCharacterId || DEFAULT_CHAR.id
+    const charId = useChatStore.getState().currentCharacterId || ''
+    if (!charId) return
 
     // 更新聊天列表的 lastMessage
     updateLastMessage(charId, '[表情包]')
@@ -681,7 +680,8 @@ export const useChat = (): {
 
   // 1.5.1 发红包/转账：消息进流（留痕可回看），用户侧发送即记支出（仅供娱乐）
   const sendRedPacketMessage = (meta: RedPacketMeta): void => {
-    const charId = useChatStore.getState().currentCharacterId || DEFAULT_CHAR.id
+    const charId = useChatStore.getState().currentCharacterId || ''
+    if (!charId) return
     updateLastMessage(charId, meta.kind === 'transfer' ? '[转账]' : '[红包]')
     addMessage({
       role: 'user',

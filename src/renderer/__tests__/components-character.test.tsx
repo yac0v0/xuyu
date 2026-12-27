@@ -87,6 +87,8 @@ describe('CharacterSelector', () => {
     fireEvent.click(await screen.findByTitle('新建角色'))
     const nameInput = screen.getByPlaceholderText('给角色起个名字')
     fireEvent.change(nameInput, { target: { value: '  新同学  ' } })
+    // 无全局默认：新建必须显式选服务商（选后模型自动带出该商家默认模型）
+    fireEvent.change(screen.getAllByRole('combobox')[0], { target: { value: 'deepseek' } })
     const keyInput = screen.getByPlaceholderText('sk-...（可选，也可用全局配置）')
     fireEvent.change(keyInput, { target: { value: 'sk-test' } })
     fireEvent.click(screen.getByRole('button', { name: '创建' }))

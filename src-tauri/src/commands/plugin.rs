@@ -73,7 +73,9 @@ fn import_sticker_pack_if_needed(info: &plugin::PluginInfo) -> Result<(), String
 #[tauri::command]
 pub async fn plugin_install_url(params: Value) -> Result<Value, String> {
     let url = required(&params, "url")?;
-    let info = plugin::install_url(&url).await?;
+    let sha256 = params.get("sha256").and_then(Value::as_str);
+    let size = params.get("size").and_then(Value::as_u64);
+    let info = plugin::install_url_verified(&url, sha256, size).await?;
     import_sticker_pack_if_needed(&info)?;
     serde_json::to_value(info).map_err(|error| error.to_string())
 }

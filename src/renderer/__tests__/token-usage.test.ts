@@ -66,17 +66,13 @@ describe('tokenUsage', () => {
       promptTokens: 0,
       completionTokens: 0,
       totalTokens: 12,
-      estimated: false
+      cachedTokens: undefined
     })
+    // 历史估算用量不展示：只认 API usage
     expect(
       usageFromMetadata({
         usage: { promptTokens: 10, completionTokens: 2, totalTokens: 12, estimated: true }
       })
-    ).toEqual({
-      promptTokens: 10,
-      completionTokens: 2,
-      totalTokens: 12,
-      estimated: true
-    })
+    ).toBeNull()
   })
 })

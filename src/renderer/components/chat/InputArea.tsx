@@ -4,7 +4,9 @@
 import { useState, useRef, useEffect, useMemo } from 'react'
 import { useChat, loadCharacterConfigList } from '../../hooks/useChat'
 import { useChatStore } from '../../stores/chatStore'
-import { contextWindowFor, estimateMessagesTokens, estimateTokens, formatTokens, formatTokensExact, readContextOverride, writeContextOverride, CONTEXT_PRESETS } from '../../lib/tokenUsage'
+import { contextWindowFor, estimateTokens, formatTokens, formatTokensExact, readContextOverride, writeContextOverride, usageFromMetadata, usageLedgerKey, CONTEXT_PRESETS, type TokenUsage } from '../../lib/tokenUsage'
+import { usePluginStore, promptPlugins } from '../../stores/pluginStore'
+import { kvGetSync } from '../../ipc/storage'
 import {
   loadCompressed,
   saveCompressed,
@@ -43,6 +45,19 @@ export function InputArea({ quoteMessage, onClearQuote, onRestoreQuote, disabled
   const [ctxMenuOpen, setCtxMenuOpen] = useState(false)
   const [ctxOverride, setCtxOverride] = useState<number | null>(null)
   const [compressed, setCompressed] = useState<CompressedContext | null>(null)
+  // chips 一次性临时插入：按 friendId 分键草稿，切朋友不带过去；发送后清本朋友的
+  const [chipDrafts, setChipDrafts] = useState<Record<string, string[]>>({})
+  const plugins = usePluginStore((s) => s.plugins)
+  const chipPacks = promptPlugins(plugins).filter((plugin) => plugin.enabled)
+  const chipIds = characterId ? (chipDrafts[characterId] ?? []) : []
+  const toggleChip = (id: string): void => {
+    if (!characterId) return
+    setChipDrafts((prev) => {
+      const current = prev[characterId] ?? []
+      const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id]
+      return { ...prev, [characterId]: next }
+    })
+  }
   const ctxWrapRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const [stickerOpen, setStickerOpen] = useState(false)
@@ -132,14 +147,25 @@ export function InputArea({ quoteMessage, onClearQuote, onRestoreQuote, disabled
   // 历史 token 只随消息变化；输入框内的文字单独估算，避免每次敲键都重算整段历史。
   // 2026-12-12：口径改为「压缩后的有效占用」——未压缩时=全量（旧口径不变），
   // 压缩后=摘要 + 未归档的活消息。胶囊显示的就是这个未压缩/已压缩后的占用长度。
+  // 内部压缩预算（估算只用于触发压缩，禁止展示）；占用展示只认最近一轮真实 usage
   const historyTokens = useMemo(
     () => effectiveContextTokens(contextMessages, compressed),
     [contextMessages, compressed]
   )
   const contextTokens = historyTokens + estimateTokens(inputValue)
+  const lastUsage: TokenUsage | null = useMemo(() => {
+    for (let i = contextMessages.length - 1; i >= 0; i -= 1) {
+      const usage = usageFromMetadata(contextMessages[i].metadata as Record<string, unknown> | undefined)
+      if (usage) return usage
+    }
+    return characterId ? kvGetSync<TokenUsage>(usageLedgerKey(characterId)) : null
+  }, [contextMessages, characterId])
+  const shownTokens = lastUsage?.promptTokens ?? null
   const autoLimit = contextWindowFor(modelInfo?.provider ?? '', modelInfo?.model ?? '')
   const contextLimit = ctxOverride ?? autoLimit
-  const contextPercent = Math.min(100, Math.round((contextTokens / contextLimit) * 100))
+  const contextPercent = shownTokens === null
+    ? 0
+    : Math.min(100, Math.round((shownTokens / contextLimit) * 100))
   const contextLevel = contextPercent >= 90 ? 'danger' : contextPercent >= 70 ? 'warn' : 'ok'
 
   // ===== 上下文压缩（2026-12-12）：手动按钮 + 达到窗口上限自动压缩 =====
@@ -189,9 +215,12 @@ export function InputArea({ quoteMessage, onClearQuote, onRestoreQuote, disabled
     // 整轮回复完才 resolve，导致引用条整轮都赖在输入框上。改成和 inputValue 一样
     // 乐观清除，被并发锁拒绝时连同原文一起还原。
     if (quotedId) onClearQuote?.()
-    const pending = quotedId ? sendMessage(text, quotedId) : sendMessage(text)
+    const pending = sendMessage(text, quotedId, chipIds)
     if (pending && typeof pending.then === 'function') {
       void pending.then((accepted) => {
+        if (accepted !== false && characterId) {
+          setChipDrafts((prev) => ({ ...prev, [characterId]: [] }))
+        }
         if (accepted === false) {
           setInputValue((current) => current || text)
           if (quoted) onRestoreQuote?.(quoted)
@@ -312,13 +341,15 @@ export function InputArea({ quoteMessage, onClearQuote, onRestoreQuote, disabled
               onClick={() => setCtxMenuOpen((open) => !open)}
               aria-haspopup="true"
               aria-expanded={ctxMenuOpen}
-              title={`当前对话约 ${contextTokens.toLocaleString()} tokens，窗口 ${contextLimit.toLocaleString()} tokens（按字符估算）。点一下可手动调整窗口大小${compressed ? `；已压缩 ${compressed.removedCount} 条较早消息为摘要` : ''}`}
+              title={shownTokens === null
+                ? '最近一轮用量未回传（只认 API usage，不估算）。点一下看明细'
+                : `最近一轮输入 ${shownTokens.toLocaleString()} tokens（API 回传），窗口 ${contextLimit.toLocaleString()} tokens。点一下看明细${compressed ? `；已压缩 ${compressed.removedCount} 条较早消息为摘要` : ''}`}
             >
               <span className="input-area__context-bar" aria-hidden="true">
                 <span style={{ width: `${contextPercent}%` }} />
               </span>
               <span className="input-area__context-text">
-                上下文 ≈{formatTokensExact(contextTokens)} / {formatTokens(contextLimit)} · {contextPercent}%
+                上下文 {shownTokens === null ? '—' : formatTokensExact(shownTokens)} / {formatTokens(contextLimit)} · {contextPercent}%
               </span>
               {ctxOverride ? <span className="input-area__context-tag">手动</span> : null}
               {compressed ? <span className="input-area__context-tag">已压缩</span> : null}
@@ -353,7 +384,15 @@ export function InputArea({ quoteMessage, onClearQuote, onRestoreQuote, disabled
                     {preset.label}
                   </button>
                 ))}
-                <div className="input-area__ctx-menu-hint">只影响上面的百分比提醒，不改实际请求</div>
+                {lastUsage ? (
+                  <div className="input-area__ctx-menu-hint">
+                    最近一轮（API 回传）：输入 {formatTokensExact(lastUsage.promptTokens)} · 输出 {formatTokensExact(lastUsage.completionTokens)} · 合计 {formatTokensExact(lastUsage.totalTokens)}
+                    {typeof lastUsage.cachedTokens === 'number' ? ` · 缓存命中 ${formatTokensExact(lastUsage.cachedTokens)}` : ''}
+                  </div>
+                ) : (
+                  <div className="input-area__ctx-menu-hint">用量未回传（只认 API usage，不估算）</div>
+                )}
+                <div className="input-area__ctx-menu-hint">窗口大小只影响百分比提醒，不改实际请求</div>
               </div>
             )}
           </div>
@@ -370,6 +409,23 @@ export function InputArea({ quoteMessage, onClearQuote, onRestoreQuote, disabled
           </button>
         </div>
       </div>
+
+      {chipPacks.length > 0 && (
+        <div className="input-area__chips" aria-label="临时插入提示词包（仅本轮）">
+          {chipPacks.map((plugin) => (
+            <button
+              key={plugin.id}
+              type="button"
+              className={`input-area__chip ${chipIds.includes(plugin.id) ? 'input-area__chip--on' : ''}`}
+              aria-pressed={chipIds.includes(plugin.id)}
+              title="仅本轮临时插入，不改变启用状态"
+              onClick={() => toggleChip(plugin.id)}
+            >
+              {plugin.prompt?.name || plugin.name}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* 输入框 */}
       <textarea

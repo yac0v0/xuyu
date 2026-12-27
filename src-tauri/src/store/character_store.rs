@@ -28,10 +28,11 @@ pub struct CharacterConfig {
     pub prompt_packs: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub catchphrase: Option<String>,
-    #[serde(default = "default_provider")]
-    pub provider: String,
-    #[serde(default = "default_model")]
-    pub model: String,
+    /// 每朋友模型绑定：None = 未绑定（无全局默认，聊天时明确报错引导绑定）。
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "de_nonempty_opt")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "de_nonempty_opt")]
+    pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -63,12 +64,13 @@ pub struct CharacterConfig {
     pub extra: HashMap<String, Value>,
 }
 
-fn default_provider() -> String {
-    "deepseek".to_string()
-}
-
-fn default_model() -> String {
-    "deepseek-chat".to_string()
+/// 空字符串按未绑定处理（旧前端/旧配置写空值时不冒充已绑定）。
+fn de_nonempty_opt<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<String>::deserialize(deserializer)?;
+    Ok(value.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()))
 }
 
 fn default_temperature() -> f64 {
@@ -90,8 +92,8 @@ impl Default for CharacterConfig {
             traits: Vec::new(),
             prompt_packs: Vec::new(),
             catchphrase: None,
-            provider: default_provider(),
-            model: default_model(),
+            provider: None,
+            model: None,
             api_key: None,
             base_url: None,
             temperature: default_temperature(),
@@ -205,6 +207,8 @@ impl CharacterStore {
             }
         }
 
+        migrate_per_friend_model(&mut inner.characters);
+
         let active_value = crate::store::json_store::read_value(&paths::active_character_path());
         if let Some(id) = active_value
             .get("activeCharacterId")
@@ -221,9 +225,7 @@ impl CharacterStore {
                 "avatar": "🌸",
                 "persona": "你是用户的小薇，温柔体贴，像真人聊天一样自然回应。回复不要太长。",
                 "traits": ["温柔", "体贴"],
-                "catchphrase": "嗯嗯~",
-                "provider": "deepseek",
-                "model": "deepseek-chat"
+                "catchphrase": "嗯嗯~"
             }))?;
             save_config(&default)?;
             inner.characters.insert(default.id.clone(), default);
@@ -267,8 +269,8 @@ impl CharacterStore {
                 })
                 .unwrap_or_default(),
             catchphrase: string("catchphrase"),
-            provider: string("provider").unwrap_or_else(default_provider),
-            model: string("model").unwrap_or_else(default_model),
+            provider: string("provider").filter(|v| !v.trim().is_empty()),
+            model: string("model").filter(|v| !v.trim().is_empty()),
             api_key: string("apiKey"),
             base_url: string("baseUrl"),
             tts_voice: string("ttsVoice").unwrap_or_default(),
@@ -393,6 +395,57 @@ impl CharacterStore {
         }
         Ok(true)
     }
+}
+
+/// 一次性迁移（幂等，标记 global/.migrated-per-friend-model）：旧 models.yaml
+/// default 回填给未绑定朋友，已有绑定绝不覆盖；迁移前备份 characters/*/config.yaml
+/// 与 models.yaml 到 global/migration-backup-<ts>/。无 default 时保持未绑定。
+fn migrate_per_friend_model(characters: &mut HashMap<String, CharacterConfig>) {
+    let marker = paths::global_dir().join(".migrated-per-friend-model");
+    if marker.exists() {
+        return;
+    }
+    let legacy_default = crate::store::models::load().ok().and_then(|c| c.default);
+    let unbound: Vec<String> = characters
+        .values()
+        .filter(|c| c.provider.is_none() || c.model.is_none())
+        .map(|c| c.id.clone())
+        .collect();
+    if let Some(default) = &legacy_default {
+        if !unbound.is_empty() {
+            let stamp = Utc::now().timestamp_millis();
+            let backup = paths::global_dir().join(format!("migration-backup-{}", stamp));
+            let _ = fs::create_dir_all(&backup);
+            let models = paths::models_path();
+            if models.is_file() {
+                let _ = fs::copy(&models, backup.join("models.yaml"));
+            }
+            for id in &unbound {
+                let cfg = paths::character_config_path(id);
+                if cfg.is_file() {
+                    let dir = backup.join(paths::safe_id(id));
+                    let _ = fs::create_dir_all(&dir);
+                    let _ = fs::copy(&cfg, dir.join("config.yaml"));
+                }
+            }
+            let mut filled = 0usize;
+            for id in &unbound {
+                if let Some(config) = characters.get_mut(id) {
+                    if config.provider.is_none() && !default.provider.trim().is_empty() {
+                        config.provider = Some(default.provider.clone());
+                    }
+                    if config.model.is_none() && !default.model.trim().is_empty() {
+                        config.model = Some(default.model.clone());
+                    }
+                    if save_config(config).is_ok() {
+                        filled += 1;
+                    }
+                }
+            }
+            eprintln!("[migrate] 每朋友模型绑定回填 {} 个（备份 {}）", filled, backup.display());
+        }
+    }
+    let _ = fs::write(&marker, b"ok");
 }
 
 /// 删除角色时清掉它的聊天记录、记忆、情感状态与头像文件。

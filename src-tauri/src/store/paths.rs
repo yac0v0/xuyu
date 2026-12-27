@@ -18,6 +18,7 @@ pub fn init(root_path: &Path) {
         migrate_from_legacy(&root, &parent.join("com.moli.min"));
     }
     seed_from_workspace(&root);
+    migrate_legacy_safe_ids(&root);
 }
 
 /// v1.2.0 appId 迁移：旧 identifier 数据目录 → 新 identifier 数据目录。
@@ -58,6 +59,10 @@ fn dir_has_entries(dir: &Path) -> bool {
 /// 开发态首次启动：把仓库内 data/ 的既有配置与角色迁移到 app_data_dir，
 /// 保证“读取现有 YAML 角色配置与 models.yaml，不改格式”。
 fn seed_from_workspace(base: &Path) {
+    // 生产构建不从当前工作目录拷数据（不可信目录启动可注入 baseUrl 劫持）；仅开发态。
+    if !cfg!(debug_assertions) {
+        return;
+    }
     if base.join("global").join("models.yaml").exists() {
         return;
     }
@@ -215,7 +220,47 @@ pub fn is_initialized() -> bool {
     BASE.get().is_some()
 }
 
+/// id → 目录名：单射编码，任意两个不同 id 永不撞同一目录（含大小写仅差一字母、
+/// 中文/符号 id、Windows 保留名）。`[a-z0-9_-]` 原样保留（存量 char_<毫秒> 不变）；
+/// 大写字母 → `~u<小写>`，`~` → `~~`，其余字符按 UTF-8 字节 → `~xHH`。
+/// 空 id → `~empty`（该串不可能由非空 id 编出），绝不落到父目录。
 pub fn safe_id(id: &str) -> String {
+    if id.is_empty() {
+        return "~empty".to_string();
+    }
+    let mut out = String::with_capacity(id.len());
+    for c in id.chars() {
+        match c {
+            'a'..='z' | '0'..='9' | '_' | '-' => out.push(c),
+            'A'..='Z' => {
+                out.push_str("~u");
+                out.push(c.to_ascii_lowercase());
+            }
+            '~' => out.push_str("~~"),
+            _ => {
+                let mut buf = [0u8; 4];
+                for byte in c.encode_utf8(&mut buf).bytes() {
+                    out.push_str(&format!("~x{:02x}", byte));
+                }
+            }
+        }
+    }
+    // Windows 保留设备名（大小写不敏感）：con/prn/aux/nul/com1-9/lpt1-9
+    let lower = out.to_ascii_lowercase();
+    let reserved = matches!(lower.as_str(), "con" | "prn" | "aux" | "nul")
+        || ((lower.starts_with("com") || lower.starts_with("lpt"))
+            && lower.len() == 4
+            && lower.as_bytes()[3].is_ascii_digit()
+            && lower.as_bytes()[3] != b'0');
+    if reserved {
+        format!("~r{}", out)
+    } else {
+        out
+    }
+}
+
+/// 旧版 safe_id（非 ASCII 字母数字全变 `_`，会撞名）。仅供存量目录迁移定位旧目录。
+pub fn legacy_safe_id(id: &str) -> String {
     id.chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
@@ -225,6 +270,63 @@ pub fn safe_id(id: &str) -> String {
             }
         })
         .collect()
+}
+
+/// 存量迁移：旧 safe_id 目录 → 新单射目录。以 characters/*/config.yaml 里的真实 id
+/// 为准逐朋友搬 characters/messages/memory/emotions/avatars；目标已存在或旧目录
+/// 已被另一朋友先搬走（旧版撞名合并）时不覆盖、不删，留原地并打日志待人工对账。
+pub fn migrate_legacy_safe_ids(base: &Path) {
+    let chars = base.join("characters");
+    let Ok(entries) = fs::read_dir(&chars) else { return };
+    let mut ids: Vec<String> = Vec::new();
+    for entry in entries.flatten() {
+        let cfg = entry.path().join("config.yaml");
+        if let Ok(text) = fs::read_to_string(&cfg) {
+            for line in text.lines() {
+                if let Some(rest) = line.strip_prefix("id:") {
+                    let id = rest.trim().trim_matches(|c| c == '"' || c == '\'').to_string();
+                    if !id.is_empty() {
+                        ids.push(id);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    for id in ids {
+        let old = legacy_safe_id(&id);
+        let new = safe_id(&id);
+        if old == new || old.is_empty() {
+            continue;
+        }
+        let moves: Vec<(PathBuf, PathBuf)> = vec![
+            (chars.join(&old), chars.join(&new)),
+            (base.join("messages").join(format!("{}.json", old)), base.join("messages").join(format!("{}.json", new))),
+            (base.join("memory").join(&old), base.join("memory").join(&new)),
+            (base.join("emotions").join(format!("{}.json", old)), base.join("emotions").join(format!("{}.json", new))),
+        ];
+        for (from, to) in moves {
+            if from.exists() && !to.exists() {
+                if let Err(error) = fs::rename(&from, &to) {
+                    eprintln!("[paths] 旧目录迁移失败 {} -> {}: {}", from.display(), to.display(), error);
+                }
+            } else if from.exists() && to.exists() {
+                eprintln!("[paths] 旧目录 {} 与新目录 {} 并存，未自动合并（id={}）", from.display(), to.display(), id);
+            }
+        }
+        for ext in ["png", "jpg", "jpeg", "gif", "webp"] {
+            let from = base.join("avatars").join(format!("{}.{}", old, ext));
+            let to = base.join("avatars").join(format!("{}.{}", new, ext));
+            if from.exists() && !to.exists() {
+                let _ = fs::rename(&from, &to);
+            }
+        }
+    }
+}
+
+/// 全局提示词包作用域文件：global/prompt-pack-scope.json
+pub fn prompt_pack_scope_path() -> PathBuf {
+    global_dir().join("prompt-pack-scope.json")
 }
 
 #[cfg(test)]
@@ -287,5 +389,31 @@ mod tests {
         assert!(base.join("new.txt").exists(), "新目录数据不被覆盖");
         assert!(!base.join("old.txt").exists(), "不搬移");
         let _ = fs::remove_dir_all(base.parent().unwrap());
+    }
+
+    #[test]
+    fn safe_id_is_injective() {
+        let ids = ["林晚舟", "王小明", "a/b", "a.b", "a_b", "Friend1", "friend1", "", "CON", "con", "~empty", "char_123"];
+        let mut seen = std::collections::HashSet::new();
+        for id in ids {
+            assert!(seen.insert(safe_id(id)), "safe_id 撞名: {}", id);
+        }
+        assert_eq!(safe_id("char_123"), "char_123", "存量 id 不变");
+        assert_ne!(safe_id(""), "");
+    }
+
+    #[test]
+    fn legacy_safe_id_dirs_migrate() {
+        let root = temp_pair("legacy-safe").0;
+        let old_dir = root.join("characters").join("___");
+        fs::create_dir_all(&old_dir).unwrap();
+        fs::write(old_dir.join("config.yaml"), "id: 林晚舟\nname: 林晚舟\n").unwrap();
+        fs::create_dir_all(root.join("messages")).unwrap();
+        fs::write(root.join("messages").join("___.json"), b"[]").unwrap();
+        migrate_legacy_safe_ids(&root);
+        let new = safe_id("林晚舟");
+        assert!(root.join("characters").join(&new).join("config.yaml").is_file());
+        assert!(root.join("messages").join(format!("{}.json", new)).is_file());
+        let _ = fs::remove_dir_all(root.parent().unwrap());
     }
 }

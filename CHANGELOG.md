@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.2.16] - 2026-12-27
+
+桌面↔移动同步批次 0–3 落地 + 记忆核独立为絮记接入。
+
+### Added
+
+- **絮记记忆核接入**：记忆引擎独立为絮记 Xuji（ya-chang/xuji，Apache-2.0），桌面经 xuyu-core 再导出 xuji-core v0.3.1，冒充锚点、口语形态抽取、地址截断等修复随核升级进入。
+- **双端同步批次**：共同引擎 xuyu-core + JSON 存储适配 xuyu-store-json vendored 入库；备份加密 XUYUENC3 与手机同版、插件信任摘要、提示词作用域、导出扫描对齐移动端。
+
+### Changed
+
+- 版本口径统一 2.2.16。
+
 ## [2.2.15] - 2026-12-16
 
 正式打包版本：API Key 落盘加密（DPAPI）+ 发布页改真机截图，并包含此前草稿中的地区识别、公告板、双源镜像、API Key 引导、更新节流、两档删除。

@@ -177,8 +177,8 @@ fn all_fourteen_stub_systems_default_methods_do_not_panic() {
     stubs.store.set("key", &json!(1));
     stubs.notification.dispatch("title", "body");
 
-    let _ = stubs.memory.get_context("hi");
-    assert_eq!(stubs.emotion.get_response_hint(), "");
+    let _ = stubs.memory.get_context("contract-char", "hi");
+    assert_eq!(stubs.emotion.get_response_hint("contract-char"), "");
 }
 
 // ---------------------------------------------------------------------------
@@ -189,13 +189,10 @@ fn all_fourteen_stub_systems_default_methods_do_not_panic() {
 fn memory_real_impl_isolates_characters() {
     let base = fresh_dir("moli-memory-isolation");
     let memory = Memory::with_base(base);
-    memory.set_character("alpha");
-    memory.record("user", "alpha-only-secret");
-    memory.set_character("beta");
-    memory.record("user", "beta-only-secret");
+    memory.record("alpha", "user", "alpha-only-secret");
+    memory.record("beta", "user", "beta-only-secret");
 
-    memory.set_character("alpha");
-    let alpha = memory.context("alpha-only-secret 是什么意思?");
+    let alpha = memory.context("alpha", "alpha-only-secret 是什么意思?");
     assert!(alpha
         .recent_messages
         .iter()
@@ -205,8 +202,7 @@ fn memory_real_impl_isolates_characters() {
         .iter()
         .any(|line| line.contains("beta-only-secret")));
 
-    memory.set_character("beta");
-    let beta = memory.context("beta-only-secret 是什么意思?");
+    let beta = memory.context("beta", "beta-only-secret 是什么意思?");
     assert!(beta
         .recent_messages
         .iter()
@@ -221,14 +217,12 @@ fn memory_real_impl_isolates_characters() {
 fn emotion_real_impl_isolates_characters() {
     let base = fresh_dir("moli-emotion-isolation");
     let emotion = Emotion::with_base(base);
-    emotion.set_character("alpha");
-    emotion.process_message_at("我今天真的很崩溃，好难过", Utc::now());
-    let alpha = emotion.get_state();
-    let alpha_hint = emotion.get_response_hint();
+    emotion.process_message_at("alpha", "我今天真的很崩溃，好难过", Utc::now());
+    let alpha = emotion.get_state("alpha");
+    let alpha_hint = emotion.get_response_hint("alpha");
 
-    emotion.set_character("beta");
-    let beta = emotion.get_state();
-    let beta_hint = emotion.get_response_hint();
+    let beta = emotion.get_state("beta");
+    let beta_hint = emotion.get_response_hint("beta");
     // 悲伤词只推 sadness / affection，不改 happiness；用会被实际修改的维度断言隔离。
     assert_ne!(alpha.sadness, beta.sadness);
     assert_ne!(alpha.affection, beta.affection);
@@ -261,23 +255,21 @@ fn bug1_turn_clock_is_monotonic_across_ring_rotation() {
 fn bug2_doubao_state_and_hint_survive_emotion_restart() {
     let base = fresh_dir("moli-emotion-restart");
     let first = Emotion::with_base(base.clone());
-    first.set_character("restart-char");
-    first.process_message_at("我今天非常难过，真的崩溃了", Utc::now());
-    let stage = first.doubao_state().stage;
-    let label = first.doubao_state().label;
-    let confirmed = first.doubao_state().confirmed;
-    let hint = first.get_response_hint();
+    first.process_message_at("restart-char", "我今天非常难过，真的崩溃了", Utc::now());
+    let stage = first.doubao_state("restart-char").stage;
+    let label = first.doubao_state("restart-char").label;
+    let confirmed = first.doubao_state("restart-char").confirmed;
+    let hint = first.get_response_hint("restart-char");
     assert_ne!(stage, "LISTEN", "情绪词应推进三态机");
     assert!(!hint.is_empty(), "共情提示应已生成");
     drop(first);
 
     let second = Emotion::with_base(base);
-    second.set_character("restart-char");
-    let resumed = second.doubao_state();
+    let resumed = second.doubao_state("restart-char");
     assert_eq!(resumed.stage, stage);
     assert_eq!(resumed.label, label);
     assert_eq!(resumed.confirmed, confirmed);
-    assert_eq!(second.get_response_hint(), hint, "hint 必须跨引擎重启保留");
+    assert_eq!(second.get_response_hint("restart-char"), hint, "hint 必须跨引擎重启保留");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -287,7 +279,6 @@ async fn bug3_response_hint_and_bug4_all_summaries_reach_system_prompt() {
     let summaries = ["摘要甲：用户喜欢茉莉", "摘要乙：用户养猫", "摘要丙：用户在准备上线"];
 
     let memory = Memory::default();
-    memory.set_character(&character);
     memory.mutate_session(&character, |session| {
         for (index, text) in summaries.iter().enumerate() {
             session.sum.push(Entry::new_summary(
@@ -300,12 +291,11 @@ async fn bug3_response_hint_and_bug4_all_summaries_reach_system_prompt() {
             ));
         }
     });
-    memory.flush();
+    memory.flush(&character);
 
     let emotion = Emotion::default();
-    emotion.set_character(&character);
-    emotion.process_message_at("我今天很难过", Utc::now());
-    let expected_hint = emotion.get_response_hint();
+    emotion.process_message_at(&character, "我今天很难过", Utc::now());
+    let expected_hint = emotion.get_response_hint(&character);
     assert!(!expected_hint.is_empty());
 
     let (base_url, captured) = spawn_sse_server(&["好的", "，", "我明白"]);
@@ -313,6 +303,7 @@ async fn bug3_response_hint_and_bug4_all_summaries_reach_system_prompt() {
         &json!({
             "content": "我今天很难过",
             "characterId": &character,
+            "provider": "custom",
             "model": "mock-model",
             "apiKey": "test-key",
             "baseUrl": &base_url
@@ -344,8 +335,7 @@ async fn bug3_response_hint_and_bug4_all_summaries_reach_system_prompt() {
 fn bug5_emotion_atomic_write_leaves_no_partial_json() {
     let base = fresh_dir("moli-emotion-atomic");
     let emotion = Emotion::with_base(base.clone());
-    emotion.set_character("atomic-char");
-    emotion.process_message_at("今天心情不错", Utc::now());
+    emotion.process_message_at("atomic-char", "今天心情不错", Utc::now());
 
     let path = base.join("atomic-char.json");
     let text = fs::read_to_string(&path).expect("情感文件应存在");
@@ -363,9 +353,11 @@ fn bug5_emotion_atomic_write_leaves_no_partial_json() {
 
 #[test]
 fn bug6_relevant_hits_are_never_dropped_but_each_item_is_capped() {
+    // 移植第1批口径变更：三层预算 600 为硬上限（手机同口径），
+    // 13 条×120 字截断后约 780 token 必然裁到预算内，不再"永不裁剪"。
     let long = "很长的一段记忆内容".repeat(40);
     let (kept, summaries, recent) = fit_budget(vec![long.clone(); 13], vec![], vec![]);
-    assert_eq!(kept.len(), 13, "relevant 命中永不裁剪");
+    assert!(!kept.is_empty() && kept.len() < 13, "600 硬上限须裁剪: {}", kept.len());
     assert!(
         kept.iter()
             .all(|item| item.chars().count() <= RELEVANT_CHAR_CAP),
@@ -388,6 +380,7 @@ async fn stream_sse_fragments_keep_order_and_end_is_last() {
         &json!({
             "content": "你好",
             "characterId": unique("stream-order"),
+            "provider": "custom",
             "model": "mock-model",
             "apiKey": "test-key",
             "baseUrl": base_url
@@ -426,6 +419,7 @@ async fn stream_multipart_preserves_order_and_residual_is_flushed() {
         &json!({
             "content": "你好",
             "characterId": unique("stream-multipart"),
+            "provider": "custom",
             "model": "mock-model",
             "apiKey": "test-key",
             "baseUrl": base_url
@@ -452,6 +446,7 @@ async fn stream_client_disconnect_does_not_panic() {
         &json!({
             "content": "断开测试",
             "characterId": unique("stream-disconnect"),
+            "provider": "custom",
             "model": "mock-model",
             "apiKey": "test-key",
             "baseUrl": base_url
@@ -485,12 +480,11 @@ async fn stream_client_disconnect_does_not_panic() {
 fn emotion_state_does_not_bleed_with_time_travel() {
     let base = fresh_dir("moli-emotion-time");
     let emotion = Emotion::with_base(base);
-    emotion.set_character("time-char");
     let now = Utc::now();
-    emotion.process_message_at("我很难过", now);
-    let after_sad = emotion.get_state();
-    emotion.process_message_at("我好开心", now + ChronoDuration::hours(1));
-    let after_happy = emotion.get_state();
+    emotion.process_message_at("time-char", "我很难过", now);
+    let after_sad = emotion.get_state("time-char");
+    emotion.process_message_at("time-char", "我好开心", now + ChronoDuration::hours(1));
+    let after_happy = emotion.get_state("time-char");
     assert_ne!(after_sad.happiness, after_happy.happiness);
     assert_ne!(after_sad.sadness, after_happy.sadness);
 }

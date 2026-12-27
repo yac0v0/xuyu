@@ -49,7 +49,7 @@ describe('InputArea', () => {
     const textarea = screen.getByPlaceholderText('输入消息...') as HTMLTextAreaElement
     fireEvent.change(textarea, { target: { value: '你好呀' } })
     fireEvent.keyDown(textarea, { key: 'Enter', code: 'Enter' })
-    expect(mocks.sendMessage).toHaveBeenCalledWith('你好呀')
+    expect(mocks.sendMessage).toHaveBeenCalledWith('你好呀', undefined, [])
     expect(textarea.value).toBe('')
   })
 

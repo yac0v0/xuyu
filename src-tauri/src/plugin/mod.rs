@@ -88,6 +88,12 @@ pub struct PluginInfo {
     pub enabled: bool,
     pub local: bool,
     pub path: String,
+    /// 信任三级（第3批）：桌面 plugin.json 旧格式恒 unverified·受限，
+    /// 官方钉扎只认手机 manifest 摘要；徽标/受限/自动更新随列表下发。
+    pub trust: String,
+    pub trust_badge: String,
+    pub restricted: bool,
+    pub auto_update_allowed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt: Option<prompt_pack::PromptPackPayload>,
 }
@@ -354,6 +360,10 @@ fn build_info(
         enabled,
         local: manifest.author.as_deref().unwrap_or("") == "local",
         path: dir.to_string_lossy().to_string(),
+        trust: "unverified".to_string(),
+        trust_badge: crate::store::plugin_trust::PluginTrust::Unverified.badge().to_string(),
+        restricted: true,
+        auto_update_allowed: false,
         prompt,
     })
 }
@@ -492,6 +502,11 @@ fn extract_zip(bytes: &[u8], staging: &Path) -> Result<(), String> {
     if archive.len() > MAX_ARCHIVE_ENTRIES {
         return Err(format!("插件包文件数超过上限（{}）", MAX_ARCHIVE_ENTRIES));
     }
+    // 同后缀异格式指路：手机 manifest.json 包不静默误装（共同格式清单 §4）。
+    let names: Vec<String> = archive.file_names().map(str::to_string).collect();
+    if names.iter().any(|n| n == "manifest.json") && !names.iter().any(|n| n == "plugin.json") {
+        return Err("这是手机版插件包（manifest.json），桌面版暂不支持安装，请在手机版絮语中安装".to_string());
+    }
     let mut total: u64 = 0;
     for index in 0..archive.len() {
         let mut entry = archive
@@ -605,7 +620,9 @@ pub fn install_zip_in(root: &Path, bytes: &[u8]) -> Result<PluginInfo, String> {
     }
 
     let mut state = load_state(root);
-    let default_enabled = manifest.kind == "prompt";
+    // 未签名·受限包默认不启用（提示词包尤其不得装完自动注入，审计 P1-2）；
+    // 已有启用状态的更新保留原状态。
+    let default_enabled = false;
     let enabled = *state.get(&manifest.id).unwrap_or(&default_enabled);
     state.insert(manifest.id.clone(), enabled);
     save_state(root, &state)?;
@@ -923,8 +940,8 @@ fn http_client() -> Result<reqwest::Client, String> {
 }
 
 async fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return Err("下载地址必须以 http:// 或 https:// 开头".to_string());
+    if !url.starts_with("https://") {
+        return Err("插件下载地址必须以 https:// 开头（明文 http 已拒绝）".to_string());
     }
     let response = http_client()?
         .get(url)
@@ -945,7 +962,29 @@ async fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
 }
 
 pub async fn install_url_in(root: &Path, url: &str) -> Result<PluginInfo, String> {
+    install_url_verified_in(root, url, None, None).await
+}
+
+/// 市场安装：registry 给了 sha256/size 就必须对账，不符拒装（审计 P1-2）。
+pub async fn install_url_verified_in(
+    root: &Path,
+    url: &str,
+    sha256: Option<&str>,
+    size: Option<u64>,
+) -> Result<PluginInfo, String> {
     let bytes = fetch_bytes(url).await?;
+    if let Some(want_size) = size {
+        if bytes.len() as u64 != want_size {
+            return Err(format!("插件包大小与市场条目不符（{} ≠ {}），拒绝安装", bytes.len(), want_size));
+        }
+    }
+    if let Some(want_sha) = sha256 {
+        use sha2::Digest as _;
+        let got = crate::store::plugin_trust::hex(&sha2::Sha256::digest(&bytes));
+        if got != want_sha.to_ascii_lowercase() {
+            return Err("插件包 sha256 与市场条目不符，拒绝安装".to_string());
+        }
+    }
     let root = root.to_path_buf();
     tokio::task::spawn_blocking(move || install_zip_in(&root, &bytes))
         .await
@@ -956,9 +995,17 @@ pub async fn install_url(url: &str) -> Result<PluginInfo, String> {
     install_url_in(&paths::plugins_dir(), url).await
 }
 
+pub async fn install_url_verified(
+    url: &str,
+    sha256: Option<&str>,
+    size: Option<u64>,
+) -> Result<PluginInfo, String> {
+    install_url_verified_in(&paths::plugins_dir(), url, sha256, size).await
+}
+
 pub async fn fetch_registry(url: &str) -> Result<Value, String> {
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return Err("市场地址必须以 http:// 或 https:// 开头".to_string());
+    if !url.starts_with("https://") {
+        return Err("市场地址必须以 https:// 开头（明文 http 已拒绝）".to_string());
     }
     let response = http_client()?
         .get(url)

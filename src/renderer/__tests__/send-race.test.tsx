@@ -15,7 +15,7 @@ beforeEach(() => {
   // 角色配置有 5 秒进程内缓存，测试之间必须清掉，否则会读到上一个用例的模型/人设
   invalidateCharacterConfigCache()
   invoke.mockImplementation(async (channel: string) => {
-    if (channel === 'character:list') return []
+    if (channel === 'character:list') return [{ id: 'c1', provider: 'deepseek', model: 'deepseek-chat' }]
     if (channel === 'chat:send') return { success: true, data: { content: 'ok', model: 'test' } }
     return null
   })
