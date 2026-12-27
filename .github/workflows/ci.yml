@@ -17,8 +17,6 @@ jobs:
       # 私钥内容与密码只从 GitHub Secrets 注入，不写入仓库、不落盘为文件。
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-      CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: C:\msys64\mingw64\bin\x86_64-w64-mingw32-gcc.exe
-      CARGO_TARGET_X86_64_PC_WINDOWS_GNU_AR: C:\msys64\mingw64\bin\llvm-ar.exe
 
     steps:
       - name: Checkout
@@ -42,24 +40,20 @@ jobs:
       - name: Build renderer
         run: npm run build:renderer
 
-      - name: Setup Rust (GNU target)
+      - name: Setup Rust (MSVC target)
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-pc-windows-gnu
+          targets: x86_64-pc-windows-msvc
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
 
-      - name: Add mingw to PATH
-        run: echo "C:\msys64\mingw64\bin" >> $env:GITHUB_PATH
-        shell: pwsh
-
       - name: Cargo test
         working-directory: src-tauri
         # 契约测试共用全局 paths::base() 临时目录，并行会互相污染，固定单线程
-        run: cargo test -- --test-threads=1
+        run: cargo test --target x86_64-pc-windows-msvc -- --test-threads=1
 
       - name: Locate NSIS
         run: |
@@ -68,7 +62,7 @@ jobs:
         shell: pwsh
 
       - name: Tauri build (signed NSIS)
-        run: npm run tauri build -- --bundles nsis
+        run: npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis
         timeout-minutes: 45
 
       - name: Upload test evidence
