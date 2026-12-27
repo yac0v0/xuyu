@@ -116,7 +116,8 @@ mod tests {
         let safe = paths::safe_id(malicious);
         assert!(!safe.contains('/'));
         assert!(!safe.contains('\\'));
-        assert_eq!(safe, "______evil");
+        // safe_id 现为单射 ~x 编码（旧版全变下划线会撞名），分隔符不得原样保留
+        assert_eq!(safe, "~x2e~x2e~x2f~x2e~x2e~x2fevil");
         // 拼出的路径仍在 avatars 目录内
         let path = paths::avatars_dir().join(format!("{}.png", safe));
         assert_eq!(path.parent().unwrap(), paths::avatars_dir());

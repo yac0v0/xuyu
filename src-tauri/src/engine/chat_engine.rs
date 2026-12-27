@@ -483,8 +483,9 @@ impl ChatEngine {
         // 4. 人设强化：此处后续由重写版 knowledge / emotion 系统替换
         let stage = relationship_stage(emotional_state.intimacy);
         let strength = persona_strength(stage, emotional_state.trust, emotional_state.intimacy);
+        // 取整展示：衰减计算带小数尾巴（83.999…），原样进 prompt 既难看也难断言
         let emotion_summary = format!(
-            "心情: {}, 开心: {}, 思念: {}",
+            "心情: {}, 开心: {:.0}, 思念: {:.0}",
             emotional_state.current_mood, emotional_state.happiness, emotional_state.miss_level
         );
         let persona_prompt = format!(

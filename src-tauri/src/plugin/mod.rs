@@ -1586,7 +1586,8 @@ mod tests {
         ]);
         let info = install_zip_in(&root, &bytes).unwrap();
         assert_eq!(info.kind, "prompt");
-        assert!(info.enabled);
+        // 安全默认：未签名包装完不自动启用（提示词包不得自动注入），需用户手动开
+        assert!(!info.enabled);
         let plugins = list_plugins_in(&root).unwrap();
         assert_eq!(plugins.len(), 1);
         assert_eq!(plugins[0].id, "com.you.pack");

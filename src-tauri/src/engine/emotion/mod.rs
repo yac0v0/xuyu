@@ -293,22 +293,17 @@ impl Emotion {
     /// 通过 trait 暴露给 chat_engine 的生成层提示（可在下一轮 prompt 使用）。
     pub fn get_response_hint(&self, friend_id: &str) -> String {
         let id = friend_id.to_string();
-        let guard = self.lock();
-        guard
-            .characters
-            .get(&id)
-            .map(|ce| ce.response_hint.clone())
-            .unwrap_or_default()
+        let mut guard = self.lock();
+        // 新引擎实例（每轮 ChatEngine::default()）内存为空，必须先 ensure
+        // 从落盘 JSON 加载，否则跨轮 hint 永远读到空串。
+        self.ensure(&mut guard, &id).response_hint.clone()
     }
 
     pub fn doubao_state(&self, friend_id: &str) -> DoubaoState {
         let id = friend_id.to_string();
-        let guard = self.lock();
-        guard
-            .characters
-            .get(&id)
-            .map(|ce| ce.doubao.clone())
-            .unwrap_or_default()
+        let mut guard = self.lock();
+        // 同上：ensure 加载落盘三态机，否则重启后恒为 LISTEN 初值。
+        self.ensure(&mut guard, &id).doubao.clone()
     }
 
     // ---- 吵架 / 和好 -------------------------------------------------------

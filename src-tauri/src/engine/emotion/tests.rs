@@ -352,8 +352,13 @@ fn two_characters_do_not_share_state() {
     assert_eq!(b.happiness, 70.0, "charB 必须拿到自己的初始状态");
 
     assert_eq!(engine.get_state("charA").happiness, 90.0, "切回 charA 不应串到 charB");
-    assert!(base.join("charA.json").is_file());
-    assert!(base.join("charB.json").is_file());
+    // 落盘文件名经 safe_id 单射编码（大写字母 -> ~u 前缀），不再是原 id
+    assert!(base
+        .join(format!("{}.json", crate::store::paths::safe_id("charA")))
+        .is_file());
+    assert!(base
+        .join(format!("{}.json", crate::store::paths::safe_id("charB")))
+        .is_file());
 }
 
 // ---------------------------------------------------------------------------
