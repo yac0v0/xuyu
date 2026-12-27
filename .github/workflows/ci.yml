@@ -65,6 +65,15 @@ jobs:
         run: npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
         timeout-minutes: 45
 
+      - name: Upload release bundles
+        uses: actions/upload-artifact@v4
+        with:
+          name: xuyu-windows-bundles
+          path: |
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+            src-tauri/target/x86_64-pc-windows-msvc/release/xuyu.exe
+          if-no-files-found: error
+
       - name: Upload test evidence
         if: always()
         uses: actions/upload-artifact@v4
