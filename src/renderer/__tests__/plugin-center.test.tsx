@@ -2,7 +2,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { PluginCenter, describeInstallError, isValidationError } from '../components/plugins/PluginCenter'
+import { PluginCenter, describeInstallError, isValidationError, marketMirrorUrls } from '../components/plugins/PluginCenter'
 import { ConfirmHost } from '../components/ui/ConfirmHost'
 import { useConfirmStore } from '../stores/confirmStore'
 import { usePluginStore } from '../stores/pluginStore'
@@ -227,6 +227,22 @@ describe('PluginCenter', () => {
     expect(dialog.textContent).toContain('安装')
     fireEvent.click(screen.getByRole('button', { name: '关闭详情' }))
     expect(screen.queryByRole('dialog', { name: '市场补丁 详情' })).toBeNull()
+  })
+})
+
+describe('marketMirrorUrls 双信任（改名前后用户名）', () => {
+  it('旧名 ya-chang 的 raw / Pages 下载地址仍认作官方源并映射到新名镜像', () => {
+    const expected = [
+      'https://xuyu.lxi.be/dist/pack.xuyu-plugin',
+      'https://raw.githubusercontent.com/yac0v0/xuyu-plugins/main/dist/pack.xuyu-plugin',
+      'https://yac0v0.github.io/xuyu-plugins/dist/pack.xuyu-plugin'
+    ]
+    expect(marketMirrorUrls('https://raw.githubusercontent.com/ya-chang/xuyu-plugins/main/dist/pack.xuyu-plugin')).toEqual(expected)
+    expect(marketMirrorUrls('https://ya-chang.github.io/xuyu-plugins/dist/pack.xuyu-plugin')).toEqual(expected)
+    expect(marketMirrorUrls('https://raw.githubusercontent.com/yac0v0/xuyu-plugins/main/dist/pack.xuyu-plugin')).toEqual(expected)
+    expect(marketMirrorUrls('https://raw.githubusercontent.com/other/xuyu-plugins/main/dist/pack.xuyu-plugin')).toEqual([
+      'https://raw.githubusercontent.com/other/xuyu-plugins/main/dist/pack.xuyu-plugin'
+    ])
   })
 })
 

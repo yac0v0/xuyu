@@ -125,20 +125,25 @@ async function fetchRegistryChain(url: string): Promise<unknown> {
   throw lastError
 }
 
-// 插件包镜像：官方市场域名的同一文件路径换主机重试（LXI → raw → Pages），其余地址原样单试
-function marketMirrorUrls(url: string): string[] {
+// 插件包镜像：官方市场域名的同一文件路径换主机重试（LXI → raw → Pages），其余地址原样单试。
+// 双信任：改名前旧包写的 ya-chang 域/路径与新名 yac0v0 同等认作官方源，统一映射到新名镜像。
+export function marketMirrorUrls(url: string): string[] {
   try {
     const parsed = new URL(url)
     let path = ''
     if (parsed.host === 'xuyu.lxi.be') {
       path = parsed.pathname
-    } else if (parsed.host === 'yac0v0.github.io' && parsed.pathname.startsWith('/xuyu-plugins')) {
+    } else if (
+      (parsed.host === 'yac0v0.github.io' || parsed.host === 'ya-chang.github.io') &&
+      parsed.pathname.startsWith('/xuyu-plugins')
+    ) {
       path = parsed.pathname.slice('/xuyu-plugins'.length)
     } else if (
       parsed.host === 'raw.githubusercontent.com' &&
-      parsed.pathname.startsWith('/yac0v0/xuyu-plugins/main')
+      (parsed.pathname.startsWith('/yac0v0/xuyu-plugins/main') ||
+        parsed.pathname.startsWith('/ya-chang/xuyu-plugins/main'))
     ) {
-      path = parsed.pathname.slice('/yac0v0/xuyu-plugins/main'.length)
+      path = parsed.pathname.replace(/^\/(?:yac0v0|ya-chang)\/xuyu-plugins\/main/, '')
     } else {
       return [url]
     }
