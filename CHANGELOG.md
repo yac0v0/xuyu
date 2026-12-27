@@ -316,7 +316,7 @@ LXI 站点迁移：插件市场主源从 GitHub 切到 LXI 独立站点（xuyu.l
 
 ### Changed
 
-- **插件市场源**：默认 registry 从 raw.githubusercontent 切换到 GitHub Pages（`ya-chang.github.io/xuyu-plugins/registry.json`），拉取失败自动回退 raw 地址（自定义源不回退），解决 raw 拉取不稳定问题。
+- **插件市场源**：默认 registry 从 raw.githubusercontent 切换到 GitHub Pages（`yac0v0.github.io/xuyu-plugins/registry.json`），拉取失败自动回退 raw 地址（自定义源不回退），解决 raw 拉取不稳定问题。
 - DEMO-SCRIPT 演示动线同步分享包与彩蛋环节。
 
 ## [1.3.0] - 2026-12-09
@@ -338,7 +338,7 @@ LXI 站点迁移：插件市场主源从 GitHub 切到 LXI 独立站点（xuyu.l
 - **品牌**：`productName` `Moli Min` → `絮语 Xuyu`（安装包 `Xuyu-Setup-x.y.z.exe`）；窗口标题「絮语 Xuyu」；可执行文件 `moli-min-tauri.exe` → `xuyu.exe`；设置「关于」页、通知胶囊同步更名。
 - **identifier**：`com.moli.min` → `app.xuyu.desktop`。数据目录随之变更，双向迁移：NSIS 安装器在安装前把 `%APPDATA%\com.moli.min` 整体移交到新目录（目标已存在则不覆盖），应用首启 `paths::migrate_from_legacy` 兜底覆盖免安装升级路径，幂等标记防重复执行。
 - **插件包扩展名**：`.moli-plugin` → `.xuyu-plugin`（安装筛选、导出命名、拖放提示同步）；内部键名 `moli-theme-cache-v1` / `moli-plugin-font` / `moli:ctx-window:` 等一并更名（主题缓存会重建一次，无损）。
-- **仓库**：GitHub `ya-chang/moli-min` → `ya-chang/xuyu`（旧链接自动重定向）；updater 端点与 `latest.json` 下载地址改用新仓库。
+- **仓库**：GitHub `yac0v0/moli-min` → `yac0v0/xuyu`（旧链接自动重定向）；updater 端点与 `latest.json` 下载地址改用新仓库。
 - **NSIS 安装器**：新增旧产品「Moli Min」接管段——先移交数据目录，再静默卸载旧版（不带 /DELETEAPPDATA），避免产品更名后旧安装成孤儿。
 
 ### Fixed
@@ -351,7 +351,7 @@ De-WeChat branding prep (ahead of the v1.2.0 rename to 絮语 Xuyu) plus the plu
 
 ### Added
 
-- **Plugin marketplace default source:** the plugin center now points at the community registry `ya-chang/xuyu-plugins` (`registry.json`), a standalone repo for submitting, reviewing and publishing plugins. Two official sample plugins and the manifest spec live there.
+- **Plugin marketplace default source:** the plugin center now points at the community registry `yac0v0/xuyu-plugins` (`registry.json`), a standalone repo for submitting, reviewing and publishing plugins. Two official sample plugins and the manifest spec live there.
 - **Plugin update notifications:** opening the plugin center silently checks the registry in the background; installed plugins with a newer version show an 「更新」 button, and market cards have three states (安装 / 更新 / 重新安装) with an update badge.
 - **Cross-platform verification notes:** `docs/CROSS-PLATFORM.md` records what a macOS/Linux port must verify (toolchain, webview, bundles, updater signing, data paths) — planning notes only, no code change.
 
@@ -550,7 +550,7 @@ Audit follow-up release. Two P1 data-flow defects and four P2 findings from the 
 
 ### Changed
 
-- Auto-update endpoint now uses HTTPS: `https://raw.githubusercontent.com/ya-chang/moli-min/main/latest.json`; `dangerousInsecureTransportProtocol` removed.
+- Auto-update endpoint now uses HTTPS: `https://raw.githubusercontent.com/yac0v0/moli-min/main/latest.json`; `dangerousInsecureTransportProtocol` removed.
 - `TEST_REPORT.md` corrected to the measured 70 Rust / 40 vitest results and version 1.0.3.
 
 ## [1.0.2] - 2026-12-08
@@ -609,7 +609,7 @@ React UI and conversation pipeline from the upstream project.
 - Windows x86_64 only; WebView2 Runtime required.
 - Auto-update requires the `latest.json` asset in the repository root and the installer/.sig assets in the GitHub Release; until those are published, users upgrade by re-running the installer.
 
-[1.0.4]: https://github.com/ya-chang/moli-min/releases/tag/v1.0.4
-[1.0.3]: https://github.com/ya-chang/moli-min/releases/tag/v1.0.3
-[1.0.2]: https://github.com/ya-chang/moli-min/releases/tag/v1.0.2
-[1.0.0]: https://github.com/ya-chang/moli-min/releases/tag/v1.0.0
+[1.0.4]: https://github.com/yac0v0/moli-min/releases/tag/v1.0.4
+[1.0.3]: https://github.com/yac0v0/moli-min/releases/tag/v1.0.3
+[1.0.2]: https://github.com/yac0v0/moli-min/releases/tag/v1.0.2
+[1.0.0]: https://github.com/yac0v0/moli-min/releases/tag/v1.0.0
