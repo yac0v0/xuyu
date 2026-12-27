@@ -4,17 +4,17 @@
 
 > **絮语 Xuyu —— 本地优先的开源 AI 陪伴桌面应用。** 一款轻量的开源 AI 桌面软件 / Windows AI 聊天客户端：聊天记录与角色数据都留在本地、不上传云端，内置插件市场（主题美化包 / 提示词能力包），支持 AI 角色扮演对话，基于 Tauri 2 构建，安装包约 9 MB。
 
-[![Release](https://img.shields.io/github/v/release/ya-chang/xuyu?color=5B6CE8&label=Release)](https://github.com/ya-chang/xuyu/releases)
-[![Downloads](https://img.shields.io/github/downloads/ya-chang/xuyu/total?color=5B6CE8&label=Downloads)](https://github.com/ya-chang/xuyu/releases)
+[![Release](https://img.shields.io/github/v/release/yac0v0/xuyu?color=5B6CE8&label=Release)](https://github.com/yac0v0/xuyu/releases)
+[![Downloads](https://img.shields.io/github/downloads/yac0v0/xuyu/total?color=5B6CE8&label=Downloads)](https://github.com/yac0v0/xuyu/releases)
 [![License](https://img.shields.io/badge/license-MIT-5B6CE8)](./LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-8B5CF6)](https://xuyu.lxi.be/)
 [![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB)](https://tauri.app/)
 
 关键词：AI陪伴 · 角色卡 · 世界书 · 本地优先 · BYOK · 酒馆变体 · 虚拟社交
 
-**官网发布页**：[https://xuyu.lxi.be/](https://xuyu.lxi.be/) ｜ **插件市场**：[https://xuyu.lxi.be/market.html](https://xuyu.lxi.be/market.html) ｜ **插件社区仓库**：[ya-chang/xuyu-plugins](https://github.com/ya-chang/xuyu-plugins)
+**官网发布页**：[https://xuyu.lxi.be/](https://xuyu.lxi.be/) ｜ **插件市场**：[https://xuyu.lxi.be/market.html](https://xuyu.lxi.be/market.html) ｜ **插件社区仓库**：[yac0v0/xuyu-plugins](https://github.com/yac0v0/xuyu-plugins)
 
-> English summary: **Xuyu (絮语)** is a **local-first, open-source AI companion desktop app** for Windows — a lightweight AI chat client built with Tauri 2. All characters, chat history and settings stay **100% on your device** (no account, no cloud upload), and a built-in **plugin market** offers theme packs & prompt packs for deep customization. Download: [Releases](https://github.com/ya-chang/xuyu/releases) · Website: [xuyu.lxi.be](https://xuyu.lxi.be/).
+> English summary: **Xuyu (絮语)** is a **local-first, open-source AI companion desktop app** for Windows — a lightweight AI chat client built with Tauri 2. All characters, chat history and settings stay **100% on your device** (no account, no cloud upload), and a built-in **plugin market** offers theme packs & prompt packs for deep customization. Download: [Releases](https://github.com/yac0v0/xuyu/releases) · Website: [xuyu.lxi.be](https://xuyu.lxi.be/).
 
 ---
 
@@ -159,7 +159,7 @@ moli-min/
 - **提示词包**：单角色生效（人格补丁可排序），可导出本地包。
 - **表情包 / 贴纸**：sticker-pack 插件子类型，上传打标检索；内置表情 AI 可识别 `[表情|名]` 标记。
 - **插件市场**：主源为官网 [`xuyu.lxi.be`](https://xuyu.lxi.be/market.html) 的 `registry.json`（国内可达性好），拉取/下载失败自动静默降级 raw → GitHub Pages 兜底；打开插件中心即后台静默检查更新，已装插件有新版本提供「更新」。
-- **提交 / 审核 / 发布**：全部在社区仓库 [`ya-chang/xuyu-plugins`](https://github.com/ya-chang/xuyu-plugins)（PR + CI 校验），主程序只读清单。仓库含 manifest 规范 `docs/manifest-spec.md`、单插件校验 CLI `validate-plugin.ps1`、开发指南 `docs/DEVELOPING.md` 与官方示例插件。
+- **提交 / 审核 / 发布**：全部在社区仓库 [`yac0v0/xuyu-plugins`](https://github.com/yac0v0/xuyu-plugins)（PR + CI 校验），主程序只读清单。仓库含 manifest 规范 `docs/manifest-spec.md`、单插件校验 CLI `validate-plugin.ps1`、开发指南 `docs/DEVELOPING.md` 与官方示例插件。
 
 ## 数据目录（本地数据）
 
@@ -207,7 +207,7 @@ pwsh scripts/build-release.ps1
 官方 updater：客户端 `check()` → 端点返回 `latest.json` 清单 → 校验 `.sig` → 下载安装 → 重启生效（自更新，非热替换）。端点：
 
 ```
-https://raw.githubusercontent.com/ya-chang/xuyu/main/latest.json
+https://raw.githubusercontent.com/yac0v0/xuyu/main/latest.json
 ```
 
 - 客户端生产包启动 5 秒后静默「只检查」，弹窗由用户决定「稍后再说 / 立即更新」。
@@ -239,16 +239,16 @@ Tauri 2 用系统 WebView2 替代 Electron 运行时，不随包分发浏览器�
 
 ## 贡献指南
 
-欢迎 Issue 与 PR！请先读 [`CONTRIBUTING.md`](./CONTRIBUTING.md)（开发环境、测试要求、提交规范）；bug / 需求请用 [.github/ISSUE_TEMPLATE](./.github/ISSUE_TEMPLATE) 模板。插件提交请到 [`ya-chang/xuyu-plugins`](https://github.com/ya-chang/xuyu-plugins)。
+欢迎 Issue 与 PR！请先读 [`CONTRIBUTING.md`](./CONTRIBUTING.md)（开发环境、测试要求、提交规范）；bug / 需求请用 [.github/ISSUE_TEMPLATE](./.github/ISSUE_TEMPLATE) 模板。插件提交请到 [`yac0v0/xuyu-plugins`](https://github.com/yac0v0/xuyu-plugins)。
 
 ## 社区与链接
 
 - 🌐 官网发布页：[xuyu.lxi.be](https://xuyu.lxi.be/)（含下载、SHA256 公示、更新日志）
 - 🧩 插件市场：[xuyu.lxi.be/market.html](https://xuyu.lxi.be/market.html)
-- 📦 Release 与下载：[github.com/ya-chang/xuyu/releases](https://github.com/ya-chang/xuyu/releases)
+- 📦 Release 与下载：[github.com/yac0v0/xuyu/releases](https://github.com/yac0v0/xuyu/releases)
 - 📈 Star History：
 
-[![Star History Chart](https://api.star-history.com/svg?repos=ya-chang/xuyu&type=Date)](https://star-history.com/#ya-chang/xuyu&Date)
+[![Star History Chart](https://api.star-history.com/svg?repos=yac0v0/xuyu&type=Date)](https://star-history.com/#yac0v0/xuyu&Date)
 
 ## 文档索引
 

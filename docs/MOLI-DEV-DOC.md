@@ -37,12 +37,12 @@ Moli Min 是上游 `moli-upstream`（Electron 33 + React 19 的 AI 聊天客户�
 | 图标全量 lucide | 0.1.1 | 18 图标替换，零新增依赖 |
 | 6 bug 修复 + 角色选择页 | 0.1.2 | 记忆时钟单调、共情 hint 接线、豆包三态机落盘等；角色管理独立页 |
 | 1.0 上线测试套件 | 1.0.0 | 70 项 Rust + 27 项 vitest + CI 串行；LICENSE / CHANGELOG / ACCEPTANCE / TEST_REPORT |
-| 中转站 + 推送 GitHub | 1.0.1 | PROVIDERS 6→20 家 + 自定义中转站；仓库 `ya-chang/moli-min` public；Release v1.0.1 |
+| 中转站 + 推送 GitHub | 1.0.1 | PROVIDERS 6→20 家 + 自定义中转站；仓库 `yac0v0/moli-min` public；Release v1.0.1 |
 | 收尾四项 | 1.0.2 | ①输入框绿线与交互修复 ②覆盖安装数据继承查证 ③删除 vision/proactive ④本文档整合上传 |
 | 独立审计修复 | 1.0.3 | ①修复 2 个 P1 跨角色数据流缺陷 ②修复 4 个 P2（焦点环 / 报告结论 / 更新端点 / 空 catch）③签名打包与 latest.json |
 | **当前：更新确认弹窗** | **1.0.4** | 启动只检查不安装；弹窗显示新版本与说明，用户点「立即更新」才下载安装重启 |
 
-**仓库**：https://github.com/ya-chang/moli-min （main 分支，本机 git credential manager 的 PAT 可 push；GitHub MCP token 无建仓权限）。
+**仓库**：https://github.com/yac0v0/moli-min （main 分支，本机 git credential manager 的 PAT 可 push；GitHub MCP token 无建仓权限）。
 
 ---
 
@@ -162,7 +162,7 @@ NMAFC（Neuromodulated Adaptive Memory Framework）三层 + 两级存储：
 2. 覆盖安装后 Roaming 数据 SHA-256 **零变化**；NSIS 模板里 `$UpdateMode=1` 时即使勾选删数据也不删。
 3. 卸载时不勾选"删除应用数据"——Roaming 数据**原样保留**（该复选框确实存在于 `SimpChinese.nsh` 的 `deleteAppData` 文案）。
 4. 两个 installMode 别混淆：`plugins.updater.windows.installMode=passive`（自动更新的静默安装）vs `bundle.windows.nsis.installMode`（安装范围 perUser/perMachine/both，当前默认 perUser）。当前配置正确，未改动。
-5. 自动更新端点已从本机回环改为 `https://raw.githubusercontent.com/ya-chang/moli-min/main/latest.json`（1.0.3 起），`dangerousInsecureTransportProtocol` 已删除；`latest.json` 推送到 `main` 且 Release asset 上传后端点可达。
+5. 自动更新端点已从本机回环改为 `https://raw.githubusercontent.com/yac0v0/moli-min/main/latest.json`（1.0.3 起），`dangerousInsecureTransportProtocol` 已删除；`latest.json` 推送到 `main` 且 Release asset 上传后端点可达。
 
 ---
 
@@ -194,7 +194,7 @@ NMAFC（Neuromodulated Adaptive Memory Framework）三层 + 两级存储：
 1. **knowledge 桩与 `data/` 目录结构**：用户定的待定区，未改动；启用需移植上游 772 行 knowledge 逻辑。
 2. **12 个空桩**：learning/filter/music/awareness/tts/plugins/emojis/social/backup/store/notification + knowledge，按"轻量版只做 UI+对话"范围本就不移植。
 3. **未移植 6 块前端 UI**：音乐 / 插件 / 表情 / TTS / 通知中心 / 朋友圈。
-4. **自动更新端点**：1.0.3 起为 `https://raw.githubusercontent.com/ya-chang/moli-min/main/latest.json` + 无 `dangerousInsecureTransportProtocol`；1.0.4 起启动只检查、弹窗由用户决定是否更新；需随发行推送根 `latest.json` 并上传对应版本 Release 的 exe/sig。
+4. **自动更新端点**：1.0.3 起为 `https://raw.githubusercontent.com/yac0v0/moli-min/main/latest.json` + 无 `dangerousInsecureTransportProtocol`；1.0.4 起启动只检查、弹窗由用户决定是否更新；需随发行推送根 `latest.json` 并上传对应版本 Release 的 exe/sig。
 5. **msi 未产出**：WiX 37.9MB 在本机代理限速 13KB/s 下载不完（非配置错误），`bundle.targets` 含 msi 但 Release 只分发 nsis。
 6. **算法层已知缺陷（继承上游，未修）**：emotion `apply_decay` 只衰减 5 维（anxiety/energy/patience/trust/miss_level 不向基线回落）；沉默惩罚在 apply_decay 与 process_message 双算；safe_id 只保留 ascii alnum/_-（中文角色名映射成下划线，实际 ID 是 ascii 时间戳风险低）。
 7. `quality::check` 只打日志不拦截回复；`relevant` 命中永不裁剪（设计取舍）。

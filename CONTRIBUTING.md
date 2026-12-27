@@ -4,8 +4,8 @@
 
 ## 开始之前
 
-- 先搜 [Issues](https://github.com/ya-chang/xuyu/issues) 避免重复；大改动建议先开 Issue 讨论。
-- 插件（主题包 / 提示词包 / 表情包）**不在本仓库提交**，请到社区仓库 [`ya-chang/xuyu-plugins`](https://github.com/ya-chang/xuyu-plugins)（含开发指南与校验 CLI）。
+- 先搜 [Issues](https://github.com/yac0v0/xuyu/issues) 避免重复；大改动建议先开 Issue 讨论。
+- 插件（主题包 / 提示词包 / 表情包）**不在本仓库提交**，请到社区仓库 [`yac0v0/xuyu-plugins`](https://github.com/yac0v0/xuyu-plugins)（含开发指南与校验 CLI）。
 
 ## 开发环境
 
