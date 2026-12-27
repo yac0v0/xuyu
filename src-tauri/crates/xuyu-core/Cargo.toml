@@ -9,4 +9,4 @@ serde = { version = "1", features = ["derive"] }
 regex = "1"
 
 # 絮记记忆核：git 依赖锁 tag，升级时改 tag 并跑全量测试
-xuji-core = { git = "https://github.com/yac0v0/xuji", tag = "v0.3.1" }
+xuji-core = { git = "https://github.com/yac0v0/xuji", tag = "v0.3.2" }

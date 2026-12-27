@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "絮语 Xuyu",
-  "version": "2.2.16",
+  "version": "2.2.17",
   "identifier": "app.xuyu.desktop",
   "build": {
     "beforeDevCommand": "npm run dev:vite",
@@ -64,7 +64,7 @@
   "plugins": {
     "updater": {
       "requireSignedVersion": true,
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNCRTRFQTREMDEwRTREQkMKUldTOFRRNEJUZXJrTzVIQ1FFQ3hNeFJEN1VzQ0NYVXoxMjlQVjhoVzhVNGRGbUo1enJyaHRuWE8K",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZFRjc5RUZDREJCMUZEREEKUldUYS9iSGIvSjczL3FFQ01nRlJwQXZ0RVdVcFNZL2FKVkFwMjRNRTNRcUFkY0hOZXl4b0hZREwK",
       "endpoints": [
         "https://xuyu.lxi.be/latest.json",
         "https://raw.githubusercontent.com/yac0v0/xuyu/main/latest.json"
