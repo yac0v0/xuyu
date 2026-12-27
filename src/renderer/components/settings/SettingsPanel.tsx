@@ -692,7 +692,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps): React.JSX.Elemen
               </div>
               <div className="settings-about__item">
                 <span className="settings-about__label">项目地址</span>
-                <span className="settings-about__value">github.com/ya-chang/xuyu</span>
+                <span className="settings-about__value">github.com/yac0v0/xuyu</span>
               </div>
             </div>
             <p className="settings-about__desc">对话由你配置的模型服务直接生成，消息只在本机保存。</p>
