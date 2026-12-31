@@ -62,6 +62,7 @@ pub fn run() {
             commands::chat::ping,
             // 阶段 2：18 个白名单通道
             commands::chat::chat_send,
+            commands::chat::chat_stop,
             commands::chat::chat_history,
             commands::chat::chat_export,
             commands::character::character_list,

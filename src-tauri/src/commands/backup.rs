@@ -109,6 +109,11 @@ async fn pick_backup_file(app: &AppHandle) -> Result<Vec<u8>, String> {
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "已取消".to_string())?;
     let path = chosen.into_path().map_err(|e| format!("备份路径无效：{}", e))?;
+    // A3：先看文件大小再读，超大文件不整包进内存
+    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    if size > backup::MAX_PACK_BYTES {
+        return Err("备份包文件过大，已拒绝".to_string());
+    }
     std::fs::read(&path).map_err(|e| format!("读取备份失败：{}", e))
 }
 

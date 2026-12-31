@@ -19,6 +19,7 @@ interface ListenerEntry {
 // 每个通道的实参名，必须与 Rust #[tauri::command] 的形参名一致。
 const ARG_NAMES: Record<string, string[]> = {
   'chat:send': ['params'],
+  'chat:stop': ['params'],
   'chat:history': ['params'],
   'chat:export': ['params'],
   'character:list': [],

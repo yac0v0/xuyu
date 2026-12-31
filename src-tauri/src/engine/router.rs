@@ -93,9 +93,92 @@ fn request_body_with_usage(request: &ChatRequest, stream: bool, include_usage: b
 
 fn client() -> Result<Client, String> {
     Client::builder()
+        // A4：连接阶段单独限时——地址填错/被墙时 10 秒内报错，
+        // 不再等满 300 秒总超时才告诉用户连不上。
+        .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(300))
         .build()
         .map_err(|error| error.to_string())
+}
+
+/// A4：429 / 5xx 是可重试的临时故障（限流、网关抖动），其余状态码重试无意义。
+fn is_retryable_status(status: u16) -> bool {
+    status == 429 || (500..=599).contains(&status)
+}
+
+/// A4：指数退避 0.5s → 1s → 2s（上限 8s）；商家给了 Retry-After 就听商家的（上限 10s，
+/// 防商家回一个离谱值把界面挂死）。
+fn retry_delay(attempt: u32, retry_after_secs: Option<u64>) -> Duration {
+    if let Some(secs) = retry_after_secs {
+        return Duration::from_secs(secs.min(10));
+    }
+    let millis = 500u64.saturating_mul(1u64 << attempt.min(4)).min(8_000);
+    Duration::from_millis(millis)
+}
+
+const MAX_SEND_ATTEMPTS: u32 = 3;
+
+fn retry_after_secs(response: &reqwest::Response) -> Option<u64> {
+    response
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse::<u64>()
+        .ok()
+}
+
+/// A1：增量 UTF-8 解码器。SSE 的网络分片可以在任意字节处切开，
+/// 一个汉字/emoji 的多字节序列经常被劈成两半；旧实现对每片单独
+/// from_utf8_lossy，劈开的字符会变成 � 且永远拼不回来。
+/// 这里把未凑齐的尾巴留在字节缓冲里，等下一片到了再一起解。
+#[derive(Default)]
+struct Utf8StreamDecoder {
+    pending: Vec<u8>,
+}
+
+impl Utf8StreamDecoder {
+    fn push(&mut self, chunk: &[u8]) -> String {
+        self.pending.extend_from_slice(chunk);
+        let mut out = String::new();
+        loop {
+            match std::str::from_utf8(&self.pending) {
+                Ok(text) => {
+                    out.push_str(text);
+                    self.pending.clear();
+                    break;
+                }
+                Err(error) => {
+                    let valid = error.valid_up_to();
+                    if valid > 0 {
+                        // valid_up_to 保证这段是合法 UTF-8
+                        out.push_str(unsafe { std::str::from_utf8_unchecked(&self.pending[..valid]) });
+                    }
+                    match error.error_len() {
+                        // 真正的非法字节：输出替换符并跳过，继续解后面的
+                        Some(len) => {
+                            out.push('\u{fffd}');
+                            self.pending.drain(..valid + len);
+                        }
+                        // 只是尾巴没凑齐：留着等下一片
+                        None => {
+                            self.pending.drain(..valid);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// 流结束时把残留尾巴冲出来（截断的多字节序列按替换符处理，不丢整行）。
+    fn finish(&mut self) -> String {
+        let rest = String::from_utf8_lossy(&self.pending).into_owned();
+        self.pending.clear();
+        rest
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -211,20 +294,39 @@ pub async fn chat_stream(
         }
         builder.json(&request_body_with_usage(request, true, include_usage)).send()
     };
-    let mut response = send_once(true)
-        .await
-        .map_err(|error| format!("API 调用失败: {}", error))?;
-    if response.status().as_u16() == 400 {
-        // 个别商家不支持 stream_options 直接 400：去掉后重试一次（用量缺失也不估算）。
-        let text = response.text().await.unwrap_or_default();
-        if text.contains("stream_options") || text.contains("include_usage") {
-            response = send_once(false)
-                .await
-                .map_err(|error| format!("API 调用失败: {}", error))?;
-        } else {
+    // A4：首包到达前的 429/5xx/连接失败自动退避重试（此时还没吐任何增量，
+    // 重发不会让用户看到重复内容）；流一旦开始就不再重试。
+    let mut include_usage = true;
+    let mut attempt = 0u32;
+    let response = loop {
+        attempt += 1;
+        let sent = send_once(include_usage).await;
+        let resp = match sent {
+            Ok(resp) => resp,
+            Err(error) => {
+                if attempt < MAX_SEND_ATTEMPTS && (error.is_connect() || error.is_timeout()) {
+                    tokio::time::sleep(retry_delay(attempt - 1, None)).await;
+                    continue;
+                }
+                return Err(format!("API 调用失败: {}", error));
+            }
+        };
+        if resp.status().as_u16() == 400 && include_usage {
+            // 个别商家不支持 stream_options 直接 400：去掉后重试一次（用量缺失也不估算）。
+            let text = resp.text().await.unwrap_or_default();
+            if text.contains("stream_options") || text.contains("include_usage") {
+                include_usage = false;
+                continue;
+            }
             return Err(format!("API 调用失败: 400 {}", text));
         }
-    }
+        if is_retryable_status(resp.status().as_u16()) && attempt < MAX_SEND_ATTEMPTS {
+            let delay = retry_delay(attempt - 1, retry_after_secs(&resp));
+            tokio::time::sleep(delay).await;
+            continue;
+        }
+        break resp;
+    };
     if !response.status().is_success() {
         let status = response.status();
         let text = response.text().await.unwrap_or_default();
@@ -232,6 +334,7 @@ pub async fn chat_stream(
     }
 
     let mut stream = response.bytes_stream();
+    let mut decoder = Utf8StreamDecoder::default();
     let mut buffer = String::new();
     let mut full_content = String::new();
     let mut usage: Option<TokenUsage> = None;
@@ -242,7 +345,8 @@ pub async fn chat_stream(
             Some(item) => item.map_err(|error| format!("流式读取失败: {}", error))?,
             None => break,
         };
-        buffer.push_str(&String::from_utf8_lossy(&item));
+        // A1：字节缓冲增量解码，多字节字符被分片劈开也不会变 �
+        buffer.push_str(&decoder.push(&item));
 
         while let Some(index) = buffer.find('\n') {
             let line: String = buffer[..index].to_string();
@@ -267,6 +371,7 @@ pub async fn chat_stream(
 
     // 审计修复：流的最后一行常常没有结尾换行（有的商家连 [DONE] 都不带 \n），
     // 原实现直接丢掉残留 buffer，最后一段正文会整段丢失。
+    buffer.push_str(&decoder.finish());
     if !done && !buffer.trim().is_empty() {
         let (delta, reasoning, _, line_usage) = parse_sse_line(&buffer);
         if let Some(line_usage) = line_usage {
@@ -292,17 +397,34 @@ pub async fn chat_stream(
 /// 非流式调用：失败/空正文一律返回 Err（不再用随机兜底回复掩盖故障）。
 pub async fn chat(request: &ChatRequest) -> Result<String, String> {
     let (url, api_key) = endpoint(request)?;
-    let mut builder = client()?
-        .post(url)
-        .header("Content-Type", "application/json");
-    if !api_key.is_empty() {
-        builder = builder.header("Authorization", format!("Bearer {}", api_key));
-    }
-    let response = builder
-        .json(&request_body(request, false))
-        .send()
-        .await
-        .map_err(|error| format!("API 调用失败: {}", error))?;
+    // A4：与流式一致，429/5xx/连接失败退避重试，最多 3 次尝试。
+    let mut attempt = 0u32;
+    let response = loop {
+        attempt += 1;
+        let mut builder = client()?
+            .post(url.clone())
+            .header("Content-Type", "application/json");
+        if !api_key.is_empty() {
+            builder = builder.header("Authorization", format!("Bearer {}", api_key));
+        }
+        match builder.json(&request_body(request, false)).send().await {
+            Ok(resp) => {
+                if is_retryable_status(resp.status().as_u16()) && attempt < MAX_SEND_ATTEMPTS {
+                    let delay = retry_delay(attempt - 1, retry_after_secs(&resp));
+                    tokio::time::sleep(delay).await;
+                    continue;
+                }
+                break resp;
+            }
+            Err(error) => {
+                if attempt < MAX_SEND_ATTEMPTS && (error.is_connect() || error.is_timeout()) {
+                    tokio::time::sleep(retry_delay(attempt - 1, None)).await;
+                    continue;
+                }
+                return Err(format!("API 调用失败: {}", error));
+            }
+        }
+    };
 
     if !response.status().is_success() {
         let status = response.status();
@@ -512,5 +634,123 @@ mod tests {
         assert_eq!(request_body(&req, true)["reasoning_effort"], "none");
         req.model = "gpt-4o".into(); req.reasoning_effort = Some("max".into());
         assert!(request_body(&req, true).get("reasoning_effort").is_none());
+    }
+
+    /// A1 回归：任意字节边界切开多字节字符，拼回来必须与原文一字不差、无 �。
+    #[test]
+    fn utf8_decoder_survives_every_split_point() {
+        let text = "絮语你好🌸世界——café";
+        let bytes = text.as_bytes();
+        for split in 0..=bytes.len() {
+            let mut decoder = Utf8StreamDecoder::default();
+            let mut out = decoder.push(&bytes[..split]);
+            out.push_str(&decoder.push(&bytes[split..]));
+            out.push_str(&decoder.finish());
+            assert_eq!(out, text, "split at {split}");
+        }
+        // 逐字节喂
+        let mut decoder = Utf8StreamDecoder::default();
+        let mut out = String::new();
+        for byte in bytes {
+            out.push_str(&decoder.push(&[*byte]));
+        }
+        out.push_str(&decoder.finish());
+        assert_eq!(out, text);
+        // 真正的非法字节只替换它自己，后面的正常文本不受影响
+        let mut decoder = Utf8StreamDecoder::default();
+        let out = decoder.push(&[0xff, b'a', 0xe4, 0xbd, b'b']);
+        assert_eq!(out, "\u{fffd}a\u{fffd}b");
+    }
+
+    fn test_request(address: std::net::SocketAddr) -> ChatRequest {
+        ChatRequest {
+            messages: vec![json!({ "role": "user", "content": "hi" })],
+            provider: "custom".to_string(),
+            model: "mock".to_string(),
+            temperature: 0.7,
+            max_tokens: 64,
+            api_key: Some("test".to_string()),
+            base_url: Some(format!("http://{}", address)),
+            sampling: SamplingParams {
+                temperature: 0.7,
+                top_p: 0.9,
+                frequency_penalty: 0.0,
+                presence_penalty: 0.0,
+            },
+            reasoning_effort: None,
+        }
+    }
+
+    /// A1 回归（真网络分片）：服务端逐字节写 SSE，中文增量不能出现 �。
+    #[tokio::test]
+    async fn sse_stream_survives_one_byte_network_chunks() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = vec![0u8; 8192];
+            let _ = socket.read(&mut request).await.unwrap();
+            let body = "data: {\"choices\":[{\"delta\":{\"content\":\"絮语🌸\"}}]}\n\ndata: [DONE]\n\n";
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            );
+            socket.write_all(head.as_bytes()).await.unwrap();
+            for byte in body.as_bytes() {
+                socket.write_all(&[*byte]).await.unwrap();
+                socket.flush().await.unwrap();
+            }
+        });
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<ModelDelta>();
+        let (full, _usage) = chat_stream(&test_request(address), tx).await.unwrap();
+        assert_eq!(full, "絮语🌸");
+        assert!(!full.contains('\u{fffd}'));
+        let mut deltas = Vec::new();
+        while let Ok(delta) = rx.try_recv() {
+            deltas.push(delta);
+        }
+        assert_eq!(deltas, vec![ModelDelta::Content("絮语🌸".into())]);
+    }
+
+    /// A4 回归：429（带 Retry-After: 0）后自动重试并成功；500 连错两次第三次成功。
+    #[tokio::test]
+    async fn stream_retries_on_429_and_5xx() {
+        for (fail_status, fail_times) in [(429u16, 1usize), (503, 2)] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            tokio::spawn(async move {
+                for round in 0..=fail_times {
+                    let Ok((mut socket, _)) = listener.accept().await else { return };
+                    let mut request = vec![0u8; 8192];
+                    let _ = socket.read(&mut request).await;
+                    if round < fail_times {
+                        let resp = format!(
+                            "HTTP/1.1 {} Error\r\nRetry-After: 0\r\nConnection: close\r\nContent-Length: 2\r\n\r\n{{}}",
+                            fail_status
+                        );
+                        let _ = socket.write_all(resp.as_bytes()).await;
+                    } else {
+                        let body = "data: {\"choices\":[{\"delta\":{\"content\":\"好\"}}]}\n\ndata: [DONE]\n\n";
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                            body.len(),
+                            body
+                        );
+                        let _ = socket.write_all(resp.as_bytes()).await;
+                    }
+                }
+            });
+            let (tx, _rx) = tokio::sync::mpsc::unbounded_channel::<ModelDelta>();
+            let (full, _usage) = chat_stream(&test_request(address), tx).await.unwrap();
+            assert_eq!(full, "好", "status {fail_status}");
+        }
+        // 退避曲线与 Retry-After 上限
+        assert_eq!(retry_delay(0, None), Duration::from_millis(500));
+        assert_eq!(retry_delay(1, None), Duration::from_millis(1000));
+        assert_eq!(retry_delay(9, None), Duration::from_millis(8000));
+        assert_eq!(retry_delay(0, Some(3)), Duration::from_secs(3));
+        assert_eq!(retry_delay(0, Some(999)), Duration::from_secs(10));
+        assert!(is_retryable_status(429) && is_retryable_status(500) && is_retryable_status(599));
+        assert!(!is_retryable_status(400) && !is_retryable_status(401) && !is_retryable_status(404));
     }
 }

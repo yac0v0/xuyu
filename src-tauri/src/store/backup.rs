@@ -25,6 +25,9 @@ pub const BACKUP_VERSION: u32 = 1;
 const MAX_ENTRIES: usize = 4096;
 const MAX_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
+/// A3：备份包文件本身的上限（解压总量上限 + 容器/加密开销余量）。
+/// 预览与导入、选文件读取都先过这一关，超大文件不整包进内存。
+pub const MAX_PACK_BYTES: u64 = MAX_TOTAL_BYTES + 32 * 1024 * 1024;
 
 const ALLOWED_DIRS: &[&str] = &[
     "characters", "messages", "memory", "emotions", "avatars", "assets", "stickers", "plugins",
@@ -383,18 +386,49 @@ fn local_character_secrets(root: &Path, rel: &str) -> Option<(Option<String>, Op
 }
 
 /// 预览：解密（如需）+ manifest 校验 + 逐文件 sha256（新格式），不落盘。
+/// A3：预览与导入同款限额——旧实现预览无任何上限，一个 zip 炸弹在用户
+/// 点「导入」之前的预览阶段就能把内存吃满。条目数/单条/总量/重复条目
+/// 全部先验声明值，实际读取再用 take 封顶（声明值可造假）。
 pub fn preview_backup(bytes: &[u8], password: Option<&str>) -> Result<Value, String> {
+    if bytes.len() as u64 > MAX_PACK_BYTES {
+        return Err("备份包文件过大，已拒绝".to_string());
+    }
     let plain = super::enc::open_pack(bytes, password)?;
     let mut archive = zip::ZipArchive::new(Cursor::new(plain.clone()))
         .map_err(|e| format!("备份包无效: {}", e))?;
+    if archive.len() > MAX_ENTRIES {
+        return Err("备份包条目过多，已拒绝".to_string());
+    }
     let mut manifest: Option<Value> = None;
     let mut contents: std::collections::BTreeMap<String, Vec<u8>> = Default::default();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut total: u64 = 0;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
         if entry.is_dir() { continue; }
         let name = entry.name().to_string();
+        if !seen.insert(name.clone()) {
+            return Err(format!("备份包含重复条目: {}", name));
+        }
+        if entry.size() > MAX_ENTRY_BYTES {
+            return Err(format!("备份条目过大: {}", name));
+        }
+        total += entry.size();
+        if total > MAX_TOTAL_BYTES {
+            return Err("备份包解压总量超限，已拒绝".to_string());
+        }
+        if name != "manifest.json" {
+            check_rel(&name)?;
+        }
         let mut buf = Vec::new();
-        entry.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+        entry
+            .by_ref()
+            .take(MAX_ENTRY_BYTES + 1)
+            .read_to_end(&mut buf)
+            .map_err(|e| e.to_string())?;
+        if buf.len() as u64 > MAX_ENTRY_BYTES {
+            return Err(format!("备份条目过大: {}", name));
+        }
         if name == "manifest.json" {
             manifest = Some(serde_json::from_slice(&buf).map_err(|_| "备份 manifest 无效".to_string())?);
         } else {
@@ -473,9 +507,15 @@ pub fn import_backup_password(root: &Path, bytes: &[u8], password: Option<&str>)
             return Err("备份包解压总量超限，已拒绝".to_string());
         }
         let mut buf = Vec::new();
+        // A3：声明大小可造假，实际读取封顶，超了整包拒绝
         entry
+            .by_ref()
+            .take(MAX_ENTRY_BYTES + 1)
             .read_to_end(&mut buf)
             .map_err(|e| format!("读取备份条目失败 {}: {}", name, e))?;
+        if buf.len() as u64 > MAX_ENTRY_BYTES {
+            return Err(format!("备份条目过大: {}", name));
+        }
         if name == "manifest.json" {
             let value: Value =
                 serde_json::from_slice(&buf).map_err(|_| "备份 manifest 无效".to_string())?;
@@ -754,5 +794,62 @@ mod tests {
         assert!(scan_export(&root, &BackupSections::default()).unwrap().has_hits());
         assert!(export_backup_sections(&root, &BackupSections::default(), None, false).is_err());
         assert!(export_backup_sections(&root, &BackupSections::default(), None, true).is_ok());
+    }
+
+    fn make_zip(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, data) in entries {
+            writer.start_file(*name, options).unwrap();
+            writer.write_all(data).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    /// A3 回归：预览阶段就拒 zip 炸弹——超大单条、条目过多、重复条目、越界路径。
+    #[test]
+    fn preview_enforces_same_limits_as_import() {
+        let manifest = br#"{"format":"xuyu-desktop-backup","formatVersion":1}"#.to_vec();
+        // 单条 65MB（全零可压得很小，声明解压大小超限）
+        let bomb = make_zip(&[
+            ("manifest.json", manifest.clone()),
+            ("messages/big.json", vec![0u8; (MAX_ENTRY_BYTES + 1) as usize]),
+        ]);
+        assert!(bomb.len() < 1024 * 1024, "炸弹包本身应很小");
+        let err = preview_backup(&bomb, None).unwrap_err();
+        assert!(err.contains("条目过大"), "{err}");
+        // 条目过多
+        let many: Vec<(String, Vec<u8>)> = (0..=MAX_ENTRIES)
+            .map(|i| (format!("messages/{i}.json"), b"[]".to_vec()))
+            .collect();
+        let mut entries: Vec<(&str, Vec<u8>)> = vec![("manifest.json", manifest.clone())];
+        entries.extend(many.iter().map(|(n, d)| (n.as_str(), d.clone())));
+        let err = preview_backup(&make_zip(&entries), None).unwrap_err();
+        assert!(err.contains("条目过多"), "{err}");
+        // 重复条目（zip 写入器允许同名时才测；不允许则跳过这一项）
+        let dup = std::panic::catch_unwind(|| {
+            make_zip(&[
+                ("manifest.json", manifest.clone()),
+                ("messages/a.json", b"[]".to_vec()),
+                ("messages/a.json", b"[]".to_vec()),
+            ])
+        });
+        if let Ok(bytes) = dup {
+            let err = preview_backup(&bytes, None).unwrap_err();
+            assert!(err.contains("重复条目"), "{err}");
+        }
+        // 越界路径预览即拒
+        let escape = make_zip(&[
+            ("manifest.json", manifest),
+            ("../escape.txt", b"x".to_vec()),
+        ]);
+        assert!(preview_backup(&escape, None).is_err());
+        // 正常小包预览通过
+        let ok = make_zip(&[
+            ("manifest.json", br#"{"format":"xuyu-desktop-backup","formatVersion":1}"#.to_vec()),
+            ("messages/a.json", b"[]".to_vec()),
+        ]);
+        assert!(preview_backup(&ok, None).is_ok());
     }
 }

@@ -2,11 +2,13 @@
 // 流式推送事件名保持原始通道名 "chat:chunk"。
 
 use serde_json::{json, Value};
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Window};
 use tauri_plugin_dialog::DialogExt;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Notify};
 
 use crate::engine::chat_engine::{ChatEngine, SendParams, StreamEvent};
 use crate::engine::humanizer::Rng;
@@ -156,6 +158,76 @@ fn shared_engine() -> &'static ChatEngine {
     ENGINE.get_or_init(ChatEngine::default)
 }
 
+/// A5：per-friend 并发锁——同一个朋友同时只跑一轮生成（记忆/情感/历史
+/// 都是按朋友隔离的状态，并发两轮会互相踩）；不同朋友互不阻塞。
+static FRIEND_LOCKS: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
+    OnceLock::new();
+
+fn friend_lock(character_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    let map = FRIEND_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .entry(character_id.to_string())
+        .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
+}
+
+/// A5：停止生成——每个朋友当前一轮的取消令牌。chat_stop 置位+唤醒，
+/// chat_send 的 select 立刻丢弃引擎 future（HTTP 流随之断开，不再烧 token）。
+struct CancelToken {
+    stopped: AtomicBool,
+    notify: Notify,
+}
+
+static CANCEL_TOKENS: OnceLock<Mutex<HashMap<String, Arc<CancelToken>>>> = OnceLock::new();
+
+fn register_cancel(character_id: &str) -> Arc<CancelToken> {
+    let token = Arc::new(CancelToken {
+        stopped: AtomicBool::new(false),
+        notify: Notify::new(),
+    });
+    let map = CANCEL_TOKENS.get_or_init(|| Mutex::new(HashMap::new()));
+    map.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(character_id.to_string(), token.clone());
+    token
+}
+
+fn unregister_cancel(character_id: &str, token: &Arc<CancelToken>) {
+    let map = CANCEL_TOKENS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    if guard
+        .get(character_id)
+        .map(|current| Arc::ptr_eq(current, token))
+        .unwrap_or(false)
+    {
+        guard.remove(character_id);
+    }
+}
+
+/// 停止某个朋友正在进行的生成。没有进行中的生成时返回 false，不报错。
+#[tauri::command]
+pub async fn chat_stop(params: Value) -> Result<Value, String> {
+    let character_id = params
+        .get("characterId")
+        .and_then(Value::as_str)
+        .unwrap_or("default");
+    let map = CANCEL_TOKENS.get_or_init(|| Mutex::new(HashMap::new()));
+    let token = map
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(character_id)
+        .cloned();
+    match token {
+        Some(token) => {
+            token.stopped.store(true, Ordering::SeqCst);
+            token.notify.notify_waiters();
+            Ok(json!({ "stopped": true }))
+        }
+        None => Ok(json!({ "stopped": false })),
+    }
+}
+
 #[tauri::command]
 pub async fn chat_send(window: Window, params: Value) -> Result<Value, String> {
     let id = message_id();
@@ -173,6 +245,16 @@ pub async fn chat_send(window: Window, params: Value) -> Result<Value, String> {
             .unwrap_or("standard"),
     );
 
+    // A5：同朋友串行（排队等上一轮结束），不同朋友并行。
+    let character_id = params
+        .get("characterId")
+        .and_then(Value::as_str)
+        .unwrap_or("default")
+        .to_string();
+    let lock = friend_lock(&character_id);
+    let _guard = lock.lock().await;
+    let cancel = register_cancel(&character_id);
+
     let engine_future = engine.send_stream(send_params, tx);
     let deliver_future = deliver_stream(
         rx,
@@ -183,7 +265,46 @@ pub async fn chat_send(window: Window, params: Value) -> Result<Value, String> {
         delay_range,
     );
 
-    let (result, ()) = tokio::join!(engine_future, deliver_future);
+    // A5：停止生成——取消时丢弃引擎+投递 future（HTTP 流断开），
+    // 补发 END 让前端把已流出的部分落定为 sent，不留 sending 僵尸态。
+    let run = async { tokio::join!(engine_future, deliver_future) };
+    // 轮询取消标志（50ms）：比 Notify 的唤醒时序更不容易丢信号，
+    // 停止按钮的体感延迟可忽略。
+    let wait_cancel = async {
+        while !cancel.stopped.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let outcome = tokio::select! {
+        biased;
+        _ = wait_cancel => None,
+        joined = run => Some(joined),
+    };
+    unregister_cancel(&character_id, &cancel);
+    let (result, ()) = match outcome {
+        Some(joined) => joined,
+        None => {
+            let end = StreamEvent {
+                chunk_id: id.clone(),
+                content: String::new(),
+                index: 0,
+                total: 1,
+                is_last: true,
+                replace: None,
+                usage: None,
+                reasoning: None,
+                first_token: None,
+            };
+            let _ = window.emit("chat:chunk", &end);
+            return Ok(json!({
+                "id": id,
+                "content": "",
+                "chunks": [],
+                "stopped": true,
+                "model": params.get("model").and_then(Value::as_str).unwrap_or("")
+            }));
+        }
+    };
     let content = result?;
 
     // 1.5.0 表情包：回复完成后按情绪/场景词打分挑一张贴纸跟发（总开关+频率三档控制，
@@ -531,5 +652,32 @@ mod tests {
         let rendered: String = out.iter().map(|event| event.content.as_str()).collect();
         assert_eq!(rendered, "A。B。C。", "分片顺序与内容不得受打字节奏影响");
         assert_eq!(out.last().unwrap().is_last, true);
+    }
+
+    /// A5：同一朋友同一把锁、不同朋友不同锁；取消令牌注册/注销/停止语义。
+    #[tokio::test]
+    async fn per_friend_lock_and_cancel_token() {
+        let a1 = friend_lock("friend-a5-a");
+        let a2 = friend_lock("friend-a5-a");
+        let b = friend_lock("friend-a5-b");
+        assert!(Arc::ptr_eq(&a1, &a2), "同一朋友必须同一把锁");
+        assert!(!Arc::ptr_eq(&a1, &b), "不同朋友不得共用锁");
+        // 持锁期间同朋友第二轮拿不到锁，不同朋友立刻拿到
+        let _guard = a1.lock().await;
+        assert!(a2.try_lock().is_err());
+        assert!(b.try_lock().is_ok());
+
+        // 无进行中生成时停止返回 false 不报错
+        let idle = chat_stop(json!({ "characterId": "friend-a5-idle" })).await.unwrap();
+        assert_eq!(idle["stopped"], false);
+        // 注册后停止置位，注销后旧令牌不影响新一轮
+        let token = register_cancel("friend-a5-a");
+        assert!(!token.stopped.load(Ordering::SeqCst));
+        let stopped = chat_stop(json!({ "characterId": "friend-a5-a" })).await.unwrap();
+        assert_eq!(stopped["stopped"], true);
+        assert!(token.stopped.load(Ordering::SeqCst));
+        unregister_cancel("friend-a5-a", &token);
+        let again = chat_stop(json!({ "characterId": "friend-a5-a" })).await.unwrap();
+        assert_eq!(again["stopped"], false);
     }
 }

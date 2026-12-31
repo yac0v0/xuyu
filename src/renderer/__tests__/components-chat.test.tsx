@@ -9,11 +9,12 @@ const readSrc = (rel: string): string => fs.readFileSync(path.resolve(process.cw
 
 const mocks = vi.hoisted(() => ({
   sendMessage: vi.fn(),
+  stopGeneration: vi.fn(),
   loadCharacterConfigList: vi.fn()
 }))
 
 vi.mock('../hooks/useChat', () => ({
-  useChat: () => ({ sendMessage: mocks.sendMessage }),
+  useChat: () => ({ sendMessage: mocks.sendMessage, stopGeneration: mocks.stopGeneration }),
   loadCharacterConfigList: mocks.loadCharacterConfigList
 }))
 
@@ -88,6 +89,14 @@ describe('InputArea', () => {
     expect(mocks.sendMessage).not.toHaveBeenCalled()
     fireEvent.click(screen.getByLabelText('搜索聊天记录'))
     expect(onOpenHistory).toHaveBeenCalledTimes(1)
+  })
+
+  it('A5：生成中（busy）发送按钮变停止按钮，点击调 stopGeneration', () => {
+    mocks.stopGeneration.mockReset()
+    render(<InputArea busy characterId="c1" />)
+    expect(screen.queryByRole('button', { name: '发送' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '停止' }))
+    expect(mocks.stopGeneration).toHaveBeenCalledTimes(1)
   })
 })
 

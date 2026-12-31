@@ -229,6 +229,8 @@ export const useChat = (): {
   isLoading: boolean
   /** 返回 true 表示消息已被接受（调用方可以清空输入框）；false 表示被锁或发送前就失败 */
   sendMessage: (content: string, quoteMessageId?: string, chipPackIds?: string[]) => Promise<boolean>
+  /** A5：停止当前朋友正在进行的生成 */
+  stopGeneration: () => Promise<void>
   sendEmojiMessage: (emojiId: string, filePath: string) => void
   sendRedPacketMessage: (meta: RedPacketMeta) => void
   clearMessages: () => void
@@ -647,8 +649,18 @@ export const useChat = (): {
 
       const response = result as {
         success: boolean
-        data?: { content: string; model: string }
+        data?: { content: string; model: string; stopped?: boolean }
         error?: string
+      }
+
+      // A5：用户点了停止——后端已补发 END 把流出的部分落定；
+      // 一个字都还没流出来时给一句占位，不留空气泡。
+      if (response?.success && response.data?.stopped) {
+        const current = useChatStore.getState().messagesByCharacter[charId]?.find((m) => m.id === assistantId)
+        if (!current?.content) {
+          updateMessage(assistantId, { content: '（已停止生成）', status: 'sent' }, charId)
+        }
+        updateLastMessage(charId, current?.content ? current.content.slice(0, 20) : '已停止生成')
       }
 
       if (!response?.success) {
@@ -740,5 +752,16 @@ export const useChat = (): {
     })
   }
 
-  return { messages, isLoading, sendMessage, sendEmojiMessage, sendRedPacketMessage, clearMessages }
+  // A5：停止当前朋友正在进行的生成（后端断开模型流，已流出的部分保留）
+  const stopGeneration = async (): Promise<void> => {
+    const charId = useChatStore.getState().currentCharacterId || ''
+    if (!charId) return
+    try {
+      await window.electronAPI?.invoke('chat:stop', { characterId: charId })
+    } catch {
+      // 停止失败不打扰用户：生成会自然结束
+    }
+  }
+
+  return { messages, isLoading, sendMessage, stopGeneration, sendEmojiMessage, sendRedPacketMessage, clearMessages }
 }

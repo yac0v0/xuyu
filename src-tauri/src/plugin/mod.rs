@@ -932,18 +932,84 @@ pub fn export_plugin_in(root: &Path, id: &str, target: &Path) -> Result<String, 
     Ok(target.to_string_lossy().to_string())
 }
 
-fn http_client() -> Result<reqwest::Client, String> {
+/// A2：官方分发域名白名单。重定向只允许跳到初始域名或这些官方域名，
+/// 且永远不许 https 降级 http——旧实现用 reqwest 默认策略，
+/// 一个被劫持/写错的 registry 条目可以把下载悄悄重定向到任意明文地址。
+const REDIRECT_WHITELIST: &[&str] = &[
+    "xuyu.lxi.be",
+    "raw.githubusercontent.com",
+    "github.com",
+    "objects.githubusercontent.com",
+    "yac0v0.github.io",
+];
+
+fn redirect_allowed(initial: &reqwest::Url, next: &reqwest::Url) -> bool {
+    let initial_host = initial.host_str().unwrap_or_default();
+    let next_host = next.host_str().unwrap_or_default();
+    if next_host.is_empty() {
+        return false;
+    }
+    match next.scheme() {
+        "https" => next_host == initial_host || REDIRECT_WHITELIST.contains(&next_host),
+        // 初始地址本身就是 http（仅服务商列表的自定义源）时，只许同域名 http 跳转；
+        // https 初始地址降级 http 一律拒绝。
+        "http" => initial.scheme() == "http" && next_host == initial_host,
+        _ => false,
+    }
+}
+
+fn http_client_for(initial_url: &str) -> Result<reqwest::Client, String> {
+    let initial = reqwest::Url::parse(initial_url)
+        .map_err(|error| format!("地址不合法：{}", error))?;
+    let policy = reqwest::redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() >= 5 {
+            return attempt.error("重定向次数过多");
+        }
+        if redirect_allowed(&initial, attempt.url()) {
+            attempt.follow()
+        } else {
+            attempt.error("重定向目标不在白名单内或试图降级为 http，已拒绝")
+        }
+    });
     reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(20))
+        .redirect(policy)
         .build()
         .map_err(|error| format!("初始化网络客户端失败：{}", error))
+}
+
+/// A2：流式限额读取——边读边计数，超限立刻断开。
+/// 旧实现先把整个响应读进内存再查大小，20 MB 上限形同虚设（服务端
+/// 可以先塞几个 GB 再说）。Content-Length 声明超限的连读都不读。
+async fn read_capped(
+    response: reqwest::Response,
+    cap: u64,
+    label: &str,
+) -> Result<Vec<u8>, String> {
+    use futures_util::StreamExt;
+    if let Some(len) = response.content_length() {
+        if len > cap {
+            return Err(format!("{}超过大小上限（{} MB），已拒绝", label, cap / 1024 / 1024));
+        }
+    }
+    let mut stream = response.bytes_stream();
+    let mut out: Vec<u8> = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|error| format!("读取{}失败：{}", label, error))?;
+        if out.len() as u64 + chunk.len() as u64 > cap {
+            return Err(format!("{}超过大小上限（{} MB），已拒绝", label, cap / 1024 / 1024));
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
 }
 
 async fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
     if !url.starts_with("https://") {
         return Err("插件下载地址必须以 https:// 开头（明文 http 已拒绝）".to_string());
     }
-    let response = http_client()?
+    let response = http_client_for(url)?
         .get(url)
         .send()
         .await
@@ -951,14 +1017,7 @@ async fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
     if !response.status().is_success() {
         return Err(format!("下载插件失败：HTTP {}", response.status().as_u16()));
     }
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|error| format!("读取插件内容失败：{}", error))?;
-    if bytes.len() as u64 > MAX_PLUGIN_BYTES {
-        return Err("插件包超过 20 MB，已拒绝下载".to_string());
-    }
-    Ok(bytes.to_vec())
+    read_capped(response, MAX_PLUGIN_BYTES, "插件包").await
 }
 
 pub async fn install_url_in(root: &Path, url: &str) -> Result<PluginInfo, String> {
@@ -1007,7 +1066,7 @@ pub async fn fetch_registry(url: &str) -> Result<Value, String> {
     if !url.starts_with("https://") {
         return Err("市场地址必须以 https:// 开头（明文 http 已拒绝）".to_string());
     }
-    let response = http_client()?
+    let response = http_client_for(url)?
         .get(url)
         .send()
         .await
@@ -1018,10 +1077,9 @@ pub async fn fetch_registry(url: &str) -> Result<Value, String> {
             response.status().as_u16()
         ));
     }
-    let text = response
-        .text()
-        .await
-        .map_err(|error| format!("读取插件市场内容失败：{}", error))?;
+    let bytes = read_capped(response, 4 * 1024 * 1024, "插件市场内容").await?;
+    let text = String::from_utf8(bytes)
+        .map_err(|_| "插件市场内容不是合法 UTF-8".to_string())?;
     let value: Value =
         serde_json::from_str(&text).map_err(|error| format!("插件市场不是合法 JSON：{}", error))?;
     let has_plugins = value
@@ -1035,11 +1093,12 @@ pub async fn fetch_registry(url: &str) -> Result<Value, String> {
 }
 
 // P1：拉取活动公告 notices.json（顶层数组或 { notices: [...] } 都接受，前端再解析）。
+// A2：公告会展示给用户并带链接，明文 http 可被中间人改写内容，一律只许 https。
 pub async fn fetch_notices(url: &str) -> Result<Value, String> {
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return Err("公告地址必须以 http:// 或 https:// 开头".to_string());
+    if !url.starts_with("https://") {
+        return Err("公告地址必须以 https:// 开头（明文 http 已拒绝）".to_string());
     }
-    let response = http_client()?
+    let response = http_client_for(url)?
         .get(url)
         .send()
         .await
@@ -1047,10 +1106,8 @@ pub async fn fetch_notices(url: &str) -> Result<Value, String> {
     if !response.status().is_success() {
         return Err(format!("拉取公告失败：HTTP {}", response.status().as_u16()));
     }
-    let text = response
-        .text()
-        .await
-        .map_err(|error| format!("读取公告内容失败：{}", error))?;
+    let bytes = read_capped(response, 1024 * 1024, "公告内容").await?;
+    let text = String::from_utf8(bytes).map_err(|_| "公告内容不是合法 UTF-8".to_string())?;
     serde_json::from_str(&text).map_err(|error| format!("公告不是合法 JSON：{}", error))
 }
 
@@ -1139,7 +1196,7 @@ pub async fn update_providers(url: &str) -> Result<Value, String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err("服务商列表地址必须以 http:// 或 https:// 开头".to_string());
     }
-    let response = http_client()?
+    let response = http_client_for(url)?
         .get(url)
         .send()
         .await
@@ -1150,10 +1207,8 @@ pub async fn update_providers(url: &str) -> Result<Value, String> {
             response.status().as_u16()
         ));
     }
-    let text = response
-        .text()
-        .await
-        .map_err(|error| format!("读取服务商列表失败：{}", error))?;
+    let bytes = read_capped(response, 1024 * 1024, "服务商列表").await?;
+    let text = String::from_utf8(bytes).map_err(|_| "服务商列表不是合法 UTF-8".to_string())?;
     let value: Value =
         serde_json::from_str(&text).map_err(|error| format!("服务商列表不是合法 JSON：{}", error))?;
     let Some(map) = value.as_object() else {
@@ -1716,5 +1771,72 @@ mod tests {
         }
         let error = install_zip_in(&root, &bad.into_inner()).unwrap_err();
         assert!(error.contains("不存在"), "实际错误：{}", error);
+    }
+
+    /// A2 回归：重定向只许同域名/官方白名单 https，降级 http 与跳陌生域名都拒。
+    #[test]
+    fn redirect_policy_blocks_downgrade_and_strangers() {
+        let initial = reqwest::Url::parse("https://xuyu.lxi.be/plugins/a.zip").unwrap();
+        let ok = |u: &str| redirect_allowed(&initial, &reqwest::Url::parse(u).unwrap());
+        assert!(ok("https://xuyu.lxi.be/plugins/b.zip"), "同域名");
+        assert!(ok("https://objects.githubusercontent.com/x"), "官方白名单");
+        assert!(ok("https://raw.githubusercontent.com/yac0v0/xuyu-plugins/main/a.zip"));
+        assert!(!ok("http://xuyu.lxi.be/plugins/b.zip"), "https 降级 http 必须拒");
+        assert!(!ok("https://evil.example/a.zip"), "陌生域名必须拒");
+        assert!(!ok("https://xuyu.lxi.be.evil.example/a.zip"), "仿冒后缀域名必须拒");
+        // 自定义 registry 域名：同域名可跳，跳官方也可，跳第三方不行
+        let custom = reqwest::Url::parse("https://example.com/registry.json").unwrap();
+        assert!(redirect_allowed(&custom, &reqwest::Url::parse("https://example.com/a.zip").unwrap()));
+        assert!(!redirect_allowed(&custom, &reqwest::Url::parse("https://cdn.other.example/a.zip").unwrap()));
+    }
+
+    /// A2 回归：notices 明文 http 直接拒绝（不发网络请求）。
+    #[tokio::test]
+    async fn notices_reject_plain_http() {
+        let err = fetch_notices("http://xuyu.lxi.be/notices.json").await.unwrap_err();
+        assert!(err.contains("https"), "{err}");
+    }
+
+    /// A2 回归：流式限额——声明超限不读、边读边超立刻断。
+    #[tokio::test]
+    async fn read_capped_aborts_over_limit() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        for (declared, body_len) in [(Some(2048usize), 2048usize), (None, 4096)] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            tokio::spawn(async move {
+                let Ok((mut socket, _)) = listener.accept().await else { return };
+                let mut req = vec![0u8; 4096];
+                let _ = socket.read(&mut req).await;
+                let head = match declared {
+                    Some(len) => format!(
+                        "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+                        len
+                    ),
+                    None => "HTTP/1.1 200 OK\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n"
+                        .to_string(),
+                };
+                let _ = socket.write_all(head.as_bytes()).await;
+                if declared.is_some() {
+                    let _ = socket.write_all(&vec![b'x'; body_len]).await;
+                } else {
+                    // chunked 分片喂，累计超限应在读完前就断
+                    for _ in 0..4 {
+                        let chunk = format!("{:x}\r\n{}\r\n", 1024, "x".repeat(1024));
+                        if socket.write_all(chunk.as_bytes()).await.is_err() {
+                            return;
+                        }
+                    }
+                    let _ = socket.write_all(b"0\r\n\r\n").await;
+                }
+            });
+            let response = reqwest::Client::new()
+                .get(format!("http://{}/a.zip", address))
+                .send()
+                .await
+                .unwrap();
+            let err = read_capped(response, 1024, "插件包").await.unwrap_err();
+            assert!(err.contains("上限"), "{err}");
+        }
     }
 }

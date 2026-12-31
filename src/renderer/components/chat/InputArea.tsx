@@ -63,7 +63,7 @@ export function InputArea({ quoteMessage, onClearQuote, onRestoreQuote, disabled
   const [stickerOpen, setStickerOpen] = useState(false)
   const [emojiOpen, setEmojiOpen] = useState(false)
   const [redPacketOpen, setRedPacketOpen] = useState(false)
-  const { messages: chatMessages, sendMessage, sendEmojiMessage, sendRedPacketMessage } = useChat()
+  const { messages: chatMessages, sendMessage, stopGeneration, sendEmojiMessage, sendRedPacketMessage } = useChat()
   const messages = Array.isArray(chatMessages) ? chatMessages : []
   // 2.2.13：上下文计数口径与发送请求一致——只算会真正发给模型的消息；仅隐藏的消息不算
   const allMessages = useChatStore((s) => (characterId ? s.messagesByCharacter[characterId] : s.messages)) ?? messages
@@ -448,14 +448,24 @@ export function InputArea({ quoteMessage, onClearQuote, onRestoreQuote, disabled
       {/* 底部：发送按钮 */}
       <div className="input-area__footer">
         <span className="input-area__footer-hint">Enter 发送，Shift+Enter 换行</span>
-        <button
-          className={`input-area__send-btn ${inputValue.trim() && !disabled && !busy ? 'input-area__send-btn--active' : ''}`}
-          onClick={handleSend}
-          data-slot="send"
-          disabled={!inputValue.trim() || disabled || busy}
-        >
-          发送
-        </button>
+        {busy ? (
+          <button
+            className="input-area__send-btn input-area__send-btn--active"
+            onClick={() => void stopGeneration()}
+            data-slot="stop"
+          >
+            停止
+          </button>
+        ) : (
+          <button
+            className={`input-area__send-btn ${inputValue.trim() && !disabled ? 'input-area__send-btn--active' : ''}`}
+            onClick={handleSend}
+            data-slot="send"
+            disabled={!inputValue.trim() || disabled}
+          >
+            发送
+          </button>
+        )}
       </div>
     </div>
   )
