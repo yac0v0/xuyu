@@ -10,7 +10,8 @@ import { useUIStore } from '../stores/uiStore'
 import { resolvePromptPacks, mergePromptPackIds, loadGlobalPromptPackIds } from '../stores/pluginStore'
 import { assemblePersona } from '../lib/promptAssembly'
 import { resolveUserLocation } from '../lib/location'
-import { usageLedgerKey, type TokenUsage } from '../lib/tokenUsage'
+import { usageLedgerKey, estimateTokens, estimateMessagesTokens, type TokenUsage } from '../lib/tokenUsage'
+import { appLog } from '../lib/appLog'
 import { extractMoneyActions } from '../lib/money'
 import { playNotifySound } from '../lib/notify'
 import { kvGet, kvSetSync } from '../ipc/storage'
@@ -260,6 +261,7 @@ export const useChat = (): {
       totalTokens: total,
       cachedTokens: typeof data.usage.cachedTokens === 'number' ? data.usage.cachedTokens : undefined
     }
+    appLog.info('usage', 'token-usage', { characterId: ownerId, ...usage })
     // 每朋友占用账本：最近一轮真实 usage 按 characterId 存，互不串
     if (ownerId) kvSetSync(usageLedgerKey(ownerId), usage)
     return usage
@@ -448,6 +450,7 @@ export const useChat = (): {
     let personaCharName = ''
     let promptPacks: string[] = []
     let temperature: number | undefined
+    let thinkingEffort: string | undefined
     let maxTokens: number | undefined
     let configError = ''
 
@@ -467,12 +470,14 @@ export const useChat = (): {
           )
         }
         if (typeof charConfig.temperature === 'number') temperature = charConfig.temperature
+        if (typeof charConfig.thinkingEffort === 'string') thinkingEffort = charConfig.thinkingEffort
         if (typeof charConfig.maxTokens === 'number' && charConfig.maxTokens > 0) {
           maxTokens = charConfig.maxTokens
         }
       }
     } catch (error) {
       // 读不到角色配置时不能用默认 key 盲发，否则用户只会看到误导性的 401。
+      appLog.error('chat', 'character-config-load-failed', { characterId: charId, error: error instanceof Error ? error.message : String(error) })
       configError = '角色配置读取失败，请检查角色设置后重试'
       console.warn('[chat] character:list failed:', error)
     }
@@ -483,6 +488,7 @@ export const useChat = (): {
     }
 
     if (configError) {
+      appLog.warn('chat', 'send-blocked', { characterId: charId, reason: configError, provider, model })
       // 不落用户消息：保留输入框内容，修好配置可以直接重发
       const errorId = addMessage({ role: 'assistant', content: '', type: 'text', characterId: charId })
       updateMessage(errorId, { content: configError, status: 'error', error: configError }, charId)
@@ -502,12 +508,29 @@ export const useChat = (): {
     if (resolvePromptPacks(effectivePackIds).some((pack) => (pack.rules || '').includes('{{location}}'))) {
       locationText = (await resolveUserLocation()).text
     }
-    persona = assemblePersona(persona, resolvePromptPacks(effectivePackIds), {
+    const resolvedPacks = resolvePromptPacks(effectivePackIds)
+    const personaBeforePacks = persona
+    const assembled = assemblePersona(persona, resolvedPacks, {
       char: personaCharName,
       user: useUserStore.getState().name || '',
       time: new Date(),
       location: locationText
-    }).text
+    })
+    persona = assembled.text
+    // 组装埋点：只记段落量级（字数/token 估算/包 id），不记人设与包规则全文
+    appLog.info('chat', 'assemble-persona', {
+      characterId: charId,
+      provider,
+      model,
+      thinkingEffort: thinkingEffort ?? 'off',
+      personaChars: personaBeforePacks.length,
+      personaEstTokens: estimateTokens(personaBeforePacks),
+      packs: resolvedPacks.map((pack) => ({ id: pack.id, rulesChars: pack.rules.length, rulesEstTokens: estimateTokens(pack.rules), order: pack.order ?? 0 })),
+      packScopes: { global: globalPackIds.length, friend: promptPacks.length, chips: chipPackIds.length, effective: effectivePackIds.length, applied: assembled.appliedPackIds },
+      assembledChars: persona.length,
+      assembledEstTokens: estimateTokens(persona),
+      hasLocation: Boolean(locationText)
+    })
 
     // 1.5.1：告知 AI 红包/转账标记约定 —— 想发就在回复里写标记，系统转成卡片消息
     persona +=
@@ -566,10 +589,26 @@ export const useChat = (): {
     // 先取 history，再 addMessage，避免 history 包含当前用户消息。
     // 2.2.13：两档删除都让消息退出 AI 上下文——「仅隐藏」保留本地记录可恢复但不再发给模型，
     // 「彻底删除」直接从记录移除；token 估算同步用可见消息，口径与请求一致。
+    const compressed = loadCompressed(charId)
+    const summaryEntry = summaryAsHistoryEntry(compressed)
     const history = buildHistory(
       useChatStore.getState().getVisibleMessages(charId),
-      summaryAsHistoryEntry(loadCompressed(charId))
+      summaryEntry
     )
+    appLog.info('memory', 'context-summary-injected', {
+      characterId: charId,
+      hasSummary: Boolean(summaryEntry),
+      summaryChars: summaryEntry?.content.length ?? 0,
+      summaryEstTokens: summaryEntry ? estimateTokens(summaryEntry.content) : 0
+    })
+    appLog.info('chat', 'assemble-history', {
+      characterId: charId,
+      historyCount: history.length,
+      historyEstTokens: estimateMessagesTokens(history),
+      userChars: content.length,
+      userEstTokens: estimateTokens(content),
+      quoted: Boolean(quoteMeta)
+    })
 
     addMessage({
       role: 'user',
@@ -596,6 +635,7 @@ export const useChat = (): {
         apiKey,
         baseUrl,
         temperature,
+        thinkingEffort,
         maxTokens,
         history,
         persona,
@@ -641,6 +681,7 @@ export const useChat = (): {
         } else if (err) {
           errorMsg = `发送失败: ${err.slice(0, 80)}`
         }
+        appLog.error('network', 'chat-send-failed', { characterId: charId, provider, model, error: err.slice(0, 500) })
         updateMessage(assistantId, {
           content: errorMsg,
           status: 'error',
@@ -649,6 +690,7 @@ export const useChat = (): {
         updateLastMessage(charId, errorMsg)
       }
     } catch (error) {
+      appLog.error('network', 'chat-send-exception', { characterId: charId, provider, model, error: error instanceof Error ? error.message : String(error) })
       updateMessage(assistantId, {
         content: '网络连接异常，请检查网络后重试',
         status: 'error',

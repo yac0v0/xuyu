@@ -1,3 +1,4 @@
+pub mod app_log;
 pub mod backup;
 pub mod enc;
 pub mod export_scan;

@@ -3,6 +3,7 @@ pub mod backup;
 pub mod character;
 pub mod chat;
 pub mod extra;
+pub mod log;
 pub mod moments;
 pub mod plugin;
 pub mod redpacket;

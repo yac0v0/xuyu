@@ -272,6 +272,7 @@ function CreateCharacterOverlay({ onClose, onCreated }: {
         model: resolvedModelOf(modelConfig),
         apiKey: normalizedKey || undefined,
         baseUrl: resolvedBaseUrlOf(modelConfig) || undefined,
+        thinkingEffort: modelConfig.thinkingEffort ?? 'none',
         ttsVoice: ttsField.ttsVoice || undefined,
         ttsVoiceName: ttsField.ttsVoiceName || undefined,
         ttsRate: ttsField.ttsRate ?? undefined,

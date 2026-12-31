@@ -9,6 +9,7 @@
 import { useState } from 'react'
 import { PROVIDERS, isCustomProvider } from '@shared/constants'
 import { ModelPicker } from '../ui/ModelPicker'
+import { THINKING_EFFORT_OPTIONS, normalizeThinkingEffort, supportsThinkingEffort, type ThinkingEffort } from '../../lib/thinkingEffort'
 import './ModelConfigFields.css'
 
 /** 各服务商「去哪拿 API Key」的图文指引（0 预算，只给官方入口 + 三步说明）。 */
@@ -56,6 +57,8 @@ export interface ModelFieldValue {
   baseUrl: string
   /** 从 /models 拉到的候选模型，空数组表示还没拉过 */
   availableModels: string[]
+  /** 思考档位（DeepSeek reasoning_effort），默认关闭 */
+  thinkingEffort?: ThinkingEffort
 }
 
 interface ModelConfigFieldsProps {
@@ -234,6 +237,24 @@ export function ModelConfigFields({
           <span className="model-config__hint model-config__hint--error" role="alert">{modelsError}</span>
         )}
       </div>
+
+      {supportsThinkingEffort(modelName) && (
+        <div className="model-config__field">
+          <label className="model-config__label">思考档位</label>
+          <div role="radiogroup" aria-label="思考档位" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {THINKING_EFFORT_OPTIONS.map((o) => (
+              <button key={o.value} type="button" role="radio"
+                aria-checked={normalizeThinkingEffort(value.thinkingEffort) === o.value}
+                className="model-config__inline-btn"
+                style={normalizeThinkingEffort(value.thinkingEffort) === o.value ? { fontWeight: 700, textDecoration: 'underline' } : undefined}
+                onClick={() => onChange({ thinkingEffort: o.value })}>
+                {o.label}{o.badge ? `·${o.badge}` : ''}
+              </button>
+            ))}
+          </div>
+          <span className="model-config__hint">{THINKING_EFFORT_OPTIONS.find((o) => o.value === normalizeThinkingEffort(value.thinkingEffort))?.desc}，按这位朋友保存</span>
+        </div>
+      )}
 
       <div className="model-config__field">
         <div className="model-config__label-row">

@@ -12,6 +12,7 @@ import { fileToCompressedDataUrl } from '../../lib/image'
 import { setManualLocation, getManualLocation } from '../../lib/location'
 import { DEFAULT_TTS_SETTINGS, normalizeTtsSettings, type TtsSettings } from '../../lib/tts'
 import { CloseIcon, PlusIcon } from '../icons/Icons'
+import { appLog, exportLogs } from '../../lib/appLog'
 import './SettingsPanel.css'
 
 interface SettingsPanelProps {
@@ -26,6 +27,8 @@ interface LoadedSettings {
   soundEnabled?: boolean
   typingPace?: TypingPace
   tts?: TtsSettings
+  'memory.token_budget'?: number
+  'memory.summary_token_budget'?: number
 }
 
 const BG_PRESETS = [
@@ -53,6 +56,8 @@ export function SettingsPanel({ onClose }: SettingsPanelProps): React.JSX.Elemen
   const saveBubble = usePluginStore((s) => s.saveBubble)
   const clearBubble = usePluginStore((s) => s.clearBubble)
   const [fontSize, setFontSize] = useState(14)
+  const [memoryBudget, setMemoryBudget] = useState(600)
+  const [summaryBudget, setSummaryBudget] = useState(200)
   const [chatBg, setChatBg] = useState('var(--bg-primary)')
   const [bubbleDraft, setBubbleDraft] = useState<{ dataUrl: string; slice: number } | null>(null)
   const [bubbleError, setBubbleError] = useState('')
@@ -70,6 +75,22 @@ export function SettingsPanel({ onClose }: SettingsPanelProps): React.JSX.Elemen
   const [backupSections, setBackupSections] = useState({ friends: true, messages: true, momentsImages: true, plugins: true })
   const [backupPassword, setBackupPassword] = useState('')
   const [backupScan, setBackupScan] = useState<{ total: number; truncated: boolean; findings: Array<{ label: string; source: string; preview: string; count: number }> } | null>(null)
+  const [logMessage, setLogMessage] = useState('')
+  const [logBusy, setLogBusy] = useState(false)
+  const handleExportLogs = async (): Promise<void> => {
+    if (logBusy) return
+    setLogBusy(true)
+    setLogMessage('')
+    try {
+      const result = await exportLogs({ '版本': APP_VERSION, '平台': navigator.platform })
+      setLogMessage(result.path ? `日志已导出：${result.path}` : '日志已导出')
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      setLogMessage(message.includes('取消') ? '已取消导出' : `导出失败：${message}`)
+    } finally {
+      setLogBusy(false)
+    }
+  }
   const handleBackupExport = async (scanConfirmed: boolean): Promise<void> => {
     if (backupBusy) return
     if (backupPassword && backupPassword.trim().length < 6) {
@@ -93,6 +114,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps): React.JSX.Elemen
         scanConfirmed
       }) as { path?: string; encrypted?: boolean; providersNeedKey?: number } | null
       setBackupScan(null)
+      appLog.info('import', 'backup-exported', { sections: backupSections, encrypted: Boolean(result?.encrypted), providersNeedKey: result?.providersNeedKey ?? 0 })
       setBackupMessage(`备份已导出${result?.encrypted ? '（加密）' : ''}（不含 API Key，导入后需重填 ${result?.providersNeedKey ?? 0} 处）：${result?.path ?? ''}`)
     } catch (error) {
       setBackupMessage(error instanceof Error ? error.message : String(error))
@@ -109,10 +131,12 @@ export function SettingsPanel({ onClose }: SettingsPanelProps): React.JSX.Elemen
         const info = await window.electronAPI?.invoke('backup:preview', { password: backupPassword || undefined }) as {
           sections?: string[]; fileCount?: number; providersNeedKey?: number; encrypted?: boolean
         } | null
+        appLog.info('import', 'backup-previewed', { sections: info?.sections, fileCount: info?.fileCount, encrypted: Boolean(info?.encrypted) })
         setBackupMessage(`备份预览：分项 ${(info?.sections ?? []).join('/')}，${info?.fileCount ?? 0} 个文件，需重填 Key ${info?.providersNeedKey ?? 0} 处${info?.encrypted ? '（加密包）' : ''}`)
         return
       }
       const result = await window.electronAPI?.invoke('backup:import', { password: backupPassword || undefined }) as { written?: number; skippedModels?: boolean } | null
+      appLog.info('import', 'backup-imported', { written: result?.written ?? 0, skippedModels: Boolean(result?.skippedModels) })
       setBackupMessage(`备份已导入 ${result?.written ?? 0} 个文件${result?.skippedModels ? '（本机服务商配置保留未覆盖）' : ''}，重启后生效`)
     } catch (error) {
       setBackupMessage(error instanceof Error ? error.message : String(error))
@@ -184,6 +208,8 @@ export function SettingsPanel({ onClose }: SettingsPanelProps): React.JSX.Elemen
       }
       if (typeof settings.providerListUrl === 'string') setProviderUrl(settings.providerListUrl)
       setTts(normalizeTtsSettings(settings.tts))
+      if (typeof settings['memory.token_budget'] === 'number') setMemoryBudget(settings['memory.token_budget'])
+      if (typeof settings['memory.summary_token_budget'] === 'number') setSummaryBudget(settings['memory.summary_token_budget'])
     }).catch((error) => {
       if (cancelled) return
       console.warn('[settings] settings:get failed:', error)
@@ -448,6 +474,23 @@ export function SettingsPanel({ onClose }: SettingsPanelProps): React.JSX.Elemen
             <p className="settings-hint">
               用于回答「我在哪里」（需启用「地区识别」插件）。完全本地、不联网、不上传；留空则 AI 说不知道。
             </p>
+          </div>
+
+          <div className="settings-section">
+            <h4>记忆预算</h4>
+            <label className="settings-tts-field">
+              <span className="settings-tts-label">记忆注入预算（Token，200–2000，默认 600）</span>
+              <input type="number" min={200} max={2000} step={50} className="settings-tts-input"
+                aria-label="记忆注入预算" value={memoryBudget}
+                onChange={(e) => { const v = Number(e.target.value); setMemoryBudget(v); if (Number.isFinite(v)) saveSettings({ 'memory.token_budget': Math.min(2000, Math.max(200, v)) }) }} />
+            </label>
+            <label className="settings-tts-field">
+              <span className="settings-tts-label">摘要注入上限（Token，0–1000，默认 200，0 为不注入）</span>
+              <input type="number" min={0} max={1000} step={50} className="settings-tts-input"
+                aria-label="摘要注入上限" value={summaryBudget}
+                onChange={(e) => { const v = Number(e.target.value); setSummaryBudget(v); if (Number.isFinite(v)) saveSettings({ 'memory.summary_token_budget': Math.min(1000, Math.max(0, v)) }) }} />
+            </label>
+            <p className="settings-hint">每轮注入的长期记忆/摘要上限；调大记得更多但每轮更耗 Token，与手机端同键名。</p>
           </div>
 
           <div className="settings-section">
@@ -759,6 +802,17 @@ export function SettingsPanel({ onClose }: SettingsPanelProps): React.JSX.Elemen
               <button className="settings-btn settings-btn--ghost" onClick={() => void handleBackupImport(false)} disabled={backupBusy}>导入备份</button>
             </div>
             {backupMessage && <p className="settings-hint" role="status">{backupMessage}</p>}
+          </div>
+
+          <div className="settings-section">
+            <h4>诊断日志</h4>
+            <p className="settings-hint">记录启动、导入、聊天组装、Token 用量、网络错误、插件与记忆注入的量级信息，不含聊天/人设/记忆全文，API Key 等密钥自动打码。反馈问题时导出一份发给开发者即可。</p>
+            <div className="settings-provider-row">
+              <button className="settings-btn" onClick={() => void handleExportLogs()} disabled={logBusy}>
+                {logBusy ? '导出中…' : '导出日志'}
+              </button>
+            </div>
+            {logMessage && <p className="settings-hint" role="status">{logMessage}</p>}
           </div>
 
           <div className="settings-section settings-about">

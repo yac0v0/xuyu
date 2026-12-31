@@ -12,6 +12,7 @@ import { useChatStore } from '../../stores/chatStore'
 import { useChatListStore } from '../../stores/chatListStore'
 import { kvGet, kvSetSync } from '../../ipc/storage'
 import { fileToCompressedDataUrl } from '../../lib/image'
+import { appLog } from '../../lib/appLog'
 import { WindowControls } from '../layout/WindowControls'
 import { AvatarFallback, isPlaceholderAvatar } from '../ui/AvatarIcon'
 import {
@@ -217,6 +218,7 @@ export function CharacterSelector(): React.JSX.Element {
       if (result?.id) {
         invalidateCharacterConfigCache()
         const packs = result.promptPackCount ?? 0
+        appLog.info('import', 'share-pack-imported', { characterId: result.id, promptPackCount: packs })
         setNotice(`已导入「${result.name ?? '角色'}」${packs > 0 ? `，含 ${packs} 个提示词包` : ''}`)
         await load()
       } else {
@@ -225,6 +227,7 @@ export function CharacterSelector(): React.JSX.Element {
     } catch (error) {
       // 后端「已取消导入 / 分享包不合法」等错误以 reject 返回
       const message = error instanceof Error ? error.message : String(error)
+      appLog.error('import', 'share-pack-import-failed', { error: message })
       console.warn('[CharacterSelector] share import failed:', error)
       setNotice(message.includes('取消') ? '已取消导入' : `导入失败：${message.slice(0, 60)}`)
     }
@@ -236,6 +239,7 @@ export function CharacterSelector(): React.JSX.Element {
         id: char.id,
         fileName: char.name
       }) as { path?: string } | null
+      appLog.info('import', 'share-pack-exported', { characterId: char.id, cancelled: !result?.path })
       setNotice(result?.path ? `「${char.name}」的分享包已导出` : '已取消导出')
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -473,6 +477,7 @@ function CreateCharacterDialog({ onClose, onCreated }: {
         model: resolvedModelOf(modelConfig),
         apiKey: normalizedKey || undefined,
         baseUrl: resolvedBaseUrlOf(modelConfig) || undefined,
+        thinkingEffort: modelConfig.thinkingEffort ?? 'none',
         ttsVoice: ttsField.ttsVoice || undefined,
         ttsVoiceName: ttsField.ttsVoiceName || undefined,
         ttsRate: ttsField.ttsRate ?? undefined,

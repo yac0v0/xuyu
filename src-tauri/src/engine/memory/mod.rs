@@ -7,8 +7,8 @@
 //   两朋友并发发送不串话（桌面 P0-4 口径不回退）；
 // - core MemoryContext（含 core_anchors 标题卡）映射到 stubs::MemoryContext，
 //   chat_engine 真正注入锚点段，非死代码；
-// - 预算默认 600/200（桌面尚无 memory.token_budget 设置键，键名与手机
-//   统一预留，设置 UI 接入时只改此处传参）。
+// - 预算设置键 memory.token_budget / memory.summary_token_budget
+//   （与手机同名，settings.json 扁平键；默认 600/200，钳制 200–2000 / 0–1000）。
 // 旧桌面 1805 行本地 memory 实现已删除，行为以 core 为准；旧数据文件
 // 形状兼容（Entry title/method/tokens 增量字段，旧版读新文件忽略未知字段，
 // 已核旧 Entry 无 deny_unknown_fields）。
@@ -83,12 +83,16 @@ impl Memory {
     }
 
     pub fn context(&self, friend_id: &str, query: &str) -> MemoryContext {
-        let ctx = self.inner.context_with_budgets_for(
-            friend_id,
-            query,
-            xuyu_core::memory::TOKEN_BUDGET,
-            xuyu_core::memory::SUMMARY_TOKEN_BUDGET,
-        );
+        let (budget, summary_budget) = if crate::store::paths::is_initialized() {
+            budgets_from_settings(&crate::store::json_store::get_settings())
+        } else {
+            (xuyu_core::memory::TOKEN_BUDGET, xuyu_core::memory::SUMMARY_TOKEN_BUDGET)
+        };
+        self.context_with_budgets(friend_id, query, budget, summary_budget)
+    }
+
+    pub fn context_with_budgets(&self, friend_id: &str, query: &str, budget: usize, summary_budget: usize) -> MemoryContext {
+        let ctx = self.inner.context_with_budgets_for(friend_id, query, budget, summary_budget);
         MemoryContext {
             core_anchors: ctx.core_anchors,
             relevant_memories: ctx.relevant_memories,
@@ -137,6 +141,32 @@ impl Memory {
     pub fn dream_report(&self, id: &str) -> DreamReport {
         self.inner.dream_report(id)
     }
+}
+
+/// 记忆预算设置解析（与手机 parse_token_budget 同口径）：三层默认 600 钳 200–2000，
+/// 摘要默认 200 钳 0–1000（0=不注入摘要）。值可为数字或数字字符串，坏值回默认。
+pub fn parse_token_budget(raw: Option<&serde_json::Value>) -> usize {
+    parse_budget(raw, xuyu_core::memory::TOKEN_BUDGET, 200, 2000)
+}
+pub fn parse_summary_token_budget(raw: Option<&serde_json::Value>) -> usize {
+    parse_budget(raw, xuyu_core::memory::SUMMARY_TOKEN_BUDGET, 0, 1000)
+}
+fn parse_budget(raw: Option<&serde_json::Value>, default: usize, min: i64, max: i64) -> usize {
+    let n = match raw {
+        Some(serde_json::Value::Number(n)) => n.as_i64(),
+        Some(serde_json::Value::String(t)) => t.trim().parse::<i64>().ok(),
+        _ => None,
+    };
+    match n {
+        Some(v) => v.clamp(min, max) as usize,
+        None => default,
+    }
+}
+pub fn budgets_from_settings(settings: &serde_json::Value) -> (usize, usize) {
+    (
+        parse_token_budget(settings.get("memory.token_budget")),
+        parse_summary_token_budget(settings.get("memory.summary_token_budget")),
+    )
 }
 
 impl MemoryStub for Memory {
@@ -226,5 +256,13 @@ mod tests {
         let injected = format!("{:?}{:?}", a.core_anchors, a.relevant_memories);
         assert!(injected.contains("3月7日"), "{injected}");
         assert!(!injected.contains("9月9日"), "不得串 beta: {injected}");
+    }
+    #[test]
+    fn memory_budget_settings_keys_parse_and_clamp() {
+        assert_eq!(budgets_from_settings(&serde_json::json!({})), (600, 200));
+        assert_eq!(budgets_from_settings(&serde_json::json!({"memory.token_budget": 2000, "memory.summary_token_budget": 0})), (2000, 0));
+        assert_eq!(budgets_from_settings(&serde_json::json!({"memory.token_budget": 99999, "memory.summary_token_budget": -5})), (2000, 0));
+        assert_eq!(budgets_from_settings(&serde_json::json!({"memory.token_budget": "300", "memory.summary_token_budget": "bad"})), (300, 200));
+        assert_eq!(budgets_from_settings(&serde_json::json!({"memory.token_budget": 10})), (200, 200));
     }
 }

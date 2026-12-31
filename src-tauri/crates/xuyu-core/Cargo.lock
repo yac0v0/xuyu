@@ -132,8 +132,8 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "xuji-core"
-version = "0.3.1"
-source = "git+https://github.com/yac0v0/xuji?tag=v0.3.1#d5387b3357d1f4512312625d1f5caba5e122aac4"
+version = "0.3.2"
+source = "git+https://github.com/yac0v0/xuji?tag=v0.3.2#638dcd99daa76bbc34279dad61f9684d4be6a3ff"
 dependencies = [
  "regex",
  "serde",

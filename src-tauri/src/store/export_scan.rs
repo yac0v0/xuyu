@@ -425,6 +425,47 @@ pub fn scan_field(source: ScanSource<'_>, text: &str, report: &mut ExportScanRep
     }
 }
 
+/// 文本打码（日志落盘/导出用）：与 scan 同一套 PATTERNS 形态，命中整段换成
+/// mask() 预览（只露首 4…末 2 或标签…末 2），占位符不打码。与前端
+/// appLog.redactText 构成双重打码：前端写入前一遍，这里落盘/导出再一遍。
+/// 例外：local_path 不打码——诊断日志要能看出数据位置，路径不是密钥。
+pub fn redact_text(text: &str) -> String {
+    if text.len() < 8 {
+        return text.to_string();
+    }
+    let (set, res) = compiled();
+    if !set.is_match(text) {
+        return text.to_string();
+    }
+    let mut hits: Vec<(usize, usize, usize)> = Vec::new();
+    for (idx, re) in res.iter().enumerate() {
+        if PATTERNS[idx].0 == "local_path" {
+            continue;
+        }
+        for m in re.find_iter(text) {
+            if !is_placeholder(m.as_str()) {
+                hits.push((m.start(), m.end(), idx));
+            }
+        }
+    }
+    if hits.is_empty() {
+        return text.to_string();
+    }
+    hits.sort_by_key(|&(start, _, idx)| (start, idx));
+    let mut out = String::with_capacity(text.len());
+    let mut covered_until = 0usize;
+    for (start, end, idx) in hits {
+        if start < covered_until {
+            continue;
+        }
+        out.push_str(&text[covered_until..start]);
+        out.push_str(&mask(PATTERNS[idx].0, &text[start..end]));
+        covered_until = end;
+    }
+    out.push_str(&text[covered_until..]);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -513,5 +554,21 @@ mod tests {
         scan_text("测试", &text, &mut gate);
         assert_eq!(gate.total, 1);
         assert!(gate.truncated);
+    }
+
+    #[test]
+    fn redact_text_hides_fake_keys_keeps_context() {
+        let fake = "sk-fakefakefakefake1234";
+        let line = format!(
+            "[2026-12-31T00:00:00Z] [ERROR] [network] chat-failed api_key={fake} Bearer {fake} 密码：hunter2hunter2 路径 C:\\Users\\ya\\data"
+        );
+        let out = redact_text(&line);
+        assert!(!out.contains(fake), "假 key 明文泄漏: {out}");
+        assert!(!out.contains("hunter2hunter2"), "密码明文泄漏: {out}");
+        assert!(out.contains("[network] chat-failed"), "上下文应保留: {out}");
+        assert!(out.contains("C:\\Users\\ya\\data"), "本机路径不打码: {out}");
+        // 占位符与普通文本原样
+        assert_eq!(redact_text("示例 sk-xxxx"), "示例 sk-xxxx");
+        assert_eq!(redact_text("普通日志一行"), "普通日志一行");
     }
 }

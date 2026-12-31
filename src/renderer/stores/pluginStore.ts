@@ -12,6 +12,7 @@ import {
 } from '../lib/pluginTheme'
 import { applyParamsToPayload, type PluginParamValues } from '../lib/pluginParams'
 import type { PromptPackLike } from '../lib/promptAssembly'
+import { appLog } from '../lib/appLog'
 
 export interface PluginInfo {
   id: string
@@ -131,6 +132,13 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
       activeTheme: result?.activeTheme || 'default',
       loaded: true
     })
+    const list = get().plugins
+    appLog.info('plugin', 'list-loaded', {
+      total: list.length,
+      enabled: list.filter((p) => p.enabled).length,
+      promptPacks: list.filter((p) => p.type === 'prompt').length,
+      activeTheme: get().activeTheme
+    })
   },
 
   applyActiveTheme: async () => {
@@ -147,6 +155,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
         return
       } catch (error) {
         // 主题插件损坏/被删时退回默认，绝不把界面留在半套变量里
+        appLog.error('plugin', 'theme-load-failed', { theme: activeTheme, error: errorMessage(error) })
         console.warn('[plugin] 主题加载失败，回退默认：', errorMessage(error))
         set({ themePayload: null, activeTheme: 'default' })
       }
@@ -191,6 +200,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
       applyBuiltinTheme(nextTheme)
       applyBubbleImages(userBubbleSpec(get().bubble), null)
     }
+    appLog.info('plugin', 'theme-selected', { theme: nextTheme })
     await get().refresh()
   },
 
@@ -208,6 +218,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
       applyBuiltinTheme(result.theme)
       applyBubbleImages(userBubbleSpec(get().bubble), null)
     }
+    appLog.info('plugin', enabled ? 'enabled' : 'disabled', { id })
     await get().refresh()
   },
 
@@ -218,24 +229,28 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
       data: toBase64(bytes),
       fileName: file.name
     })) as PluginInfo
+    appLog.info('plugin', 'installed-file', { id: info?.id, type: info?.type, version: info?.version, bytes: bytes.length })
     await get().refresh()
     return info
   },
 
   installUrl: async (url) => {
     const info = (await api().invoke('plugin:install-url', { url })) as PluginInfo
+    appLog.info('plugin', 'installed-url', { id: info?.id, type: info?.type, version: info?.version })
     await get().refresh()
     return info
   },
 
   installDialog: async () => {
     const info = (await api().invoke('plugin:install-dialog')) as PluginInfo
+    appLog.info('plugin', 'installed-dialog', { id: info?.id, type: info?.type, version: info?.version })
     await get().refresh()
     return info
   },
 
   uninstall: async (id) => {
     await api().invoke('plugin:uninstall', { id })
+    appLog.info('plugin', 'uninstalled', { id })
     await get().refresh()
     await get().applyActiveTheme()
   },
@@ -283,6 +298,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
 
   createLocalPack: async (name, rules, order = 0) => {
     const info = (await api().invoke('plugin:create-local', { name, rules, order })) as PluginInfo
+    appLog.info('plugin', 'prompt-pack-created', { id: info?.id, rulesChars: rules.length, order })
     await get().refresh()
     return info
   },
@@ -294,6 +310,7 @@ export const usePluginStore = create<PluginStoreState>((set, get) => ({
       rules,
       order
     })) as PluginInfo
+    appLog.info('plugin', 'prompt-pack-updated', { id, rulesChars: rules.length, order })
     await get().refresh()
     return info
   },

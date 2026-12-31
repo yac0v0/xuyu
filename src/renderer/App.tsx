@@ -18,6 +18,7 @@ import { loadCharactersAndSessions, type CharacterRecord } from './services/char
 import { kvGet, kvSet } from './ipc/storage'
 import { usePluginStore } from './stores/pluginStore'
 import { applyProviderOverrides } from '@shared/constants'
+import { appLog } from './lib/appLog'
 
 interface AppSettings {
   theme?: string
@@ -114,6 +115,11 @@ function App(): React.JSX.Element {
       const characters = await loadCharactersAndSessions()
       if (cancelled) return
       await restoreSession(characters)
+      appLog.info('app', 'startup-ready', {
+        characters: characters.length,
+        plugins: usePluginStore.getState().plugins.length,
+        activeTheme: usePluginStore.getState().activeTheme
+      })
     }
 
     void bootstrap()

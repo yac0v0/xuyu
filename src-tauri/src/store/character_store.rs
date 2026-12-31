@@ -37,6 +37,9 @@ pub struct CharacterConfig {
     pub api_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
+    /// 思考档位 none/low/high/max（默认关，DeepSeek reasoning_effort）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_effort: Option<String>,
     #[serde(default = "default_temperature")]
     pub temperature: f64,
     #[serde(default = "default_max_tokens")]
@@ -96,6 +99,7 @@ impl Default for CharacterConfig {
             model: None,
             api_key: None,
             base_url: None,
+            thinking_effort: None,
             temperature: default_temperature(),
             max_tokens: default_max_tokens(),
             tts_enabled: false,

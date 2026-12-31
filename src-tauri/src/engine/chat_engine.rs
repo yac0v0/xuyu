@@ -54,6 +54,7 @@ pub struct SendParams {
     pub quote_content: Option<String>,
     pub user_name: Option<String>,
     pub temperature: Option<f64>,
+    pub thinking_effort: Option<String>,
     pub max_tokens: Option<u64>,
 }
 
@@ -97,6 +98,7 @@ impl SendParams {
             quote_content: optional_string(params, "quoteContent"),
             user_name: optional_string(params, "userName"),
             temperature: params.get("temperature").and_then(Value::as_f64),
+            thinking_effort: optional_string(params, "thinkingEffort"),
             max_tokens: params.get("maxTokens").and_then(Value::as_u64).filter(|v| *v > 0),
         })
     }
@@ -281,6 +283,22 @@ impl ChatEngine {
 
         // 记忆：xuyu-core B 标题优先注入（锚点标题卡 + 命中展开 + 其余标题卡）
         let context = self.stubs.memory.get_context(&params.character_id, &params.content);
+        // 记忆注入埋点：只记条数与字数，不记记忆全文
+        crate::store::app_log::log_rust(
+            "info",
+            "memory",
+            "injected",
+            &format!(
+                "characterId={} coreAnchors={} coreChars={} relevant={} relevantChars={} summaries={} summaryChars={}",
+                params.character_id,
+                context.core_anchors.len(),
+                context.core_anchors.iter().map(|s| s.chars().count()).sum::<usize>(),
+                context.relevant_memories.len(),
+                context.relevant_memories.iter().map(|s| s.chars().count()).sum::<usize>(),
+                context.summaries.len(),
+                context.summaries.iter().map(|s| s.chars().count()).sum::<usize>(),
+            ),
+        );
         if !context.core_anchors.is_empty() {
             parts.push(format!(
                 "\n## 核心记忆\n{}",
@@ -339,11 +357,21 @@ impl ChatEngine {
             parts.push(format!("\n## 用户当前情绪\n{}", emotion));
         }
 
-        parts
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n")
+        let parts: Vec<String> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+        // 组装埋点：段数与各段字数（token 粗估≈字数上限口径），不记段落全文
+        crate::store::app_log::log_rust(
+            "info",
+            "chat",
+            "assemble-system-prompt",
+            &format!(
+                "characterId={} segments={} segmentChars={:?} totalChars={}",
+                params.character_id,
+                parts.len(),
+                parts.iter().map(|p| p.chars().count()).collect::<Vec<_>>(),
+                parts.iter().map(|p| p.chars().count()).sum::<usize>(),
+            ),
+        );
+        parts.join("\n")
     }
 
     fn build_messages(&self, params: &SendParams, system_prompt: &str) -> Vec<Value> {
@@ -408,6 +436,7 @@ impl ChatEngine {
             api_key: params.api_key.clone(),
             base_url: params.base_url.clone(),
             sampling,
+            reasoning_effort: params.thinking_effort.clone(),
         })
     }
 
@@ -546,7 +575,41 @@ impl ChatEngine {
             }
         };
         let (model_result, ()) = tokio::join!(model_future, receive_future);
-        let (full_content, usage) = model_result?;
+        let (full_content, usage) = match model_result {
+            Ok(pair) => pair,
+            Err(error) => {
+                crate::store::app_log::log_rust(
+                    "error",
+                    "network",
+                    "model-call-failed",
+                    &format!(
+                        "characterId={} provider={} model={} error={}",
+                        params.character_id,
+                        request.provider,
+                        request.model,
+                        error.chars().take(500).collect::<String>()
+                    ),
+                );
+                return Err(error);
+            }
+        };
+        if let Some(usage) = &usage {
+            crate::store::app_log::log_rust(
+                "info",
+                "usage",
+                "token-usage",
+                &format!(
+                    "characterId={} provider={} model={} promptTokens={} completionTokens={} totalTokens={} cachedTokens={:?}",
+                    params.character_id,
+                    request.provider,
+                    request.model,
+                    usage.prompt_tokens,
+                    usage.completion_tokens,
+                    usage.total_tokens,
+                    usage.cached_tokens
+                ),
+            );
+        }
 
         // 8. 质检：此处后续由重写版 filter 系统替换
         let recent = self

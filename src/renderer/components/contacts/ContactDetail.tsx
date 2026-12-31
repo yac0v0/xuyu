@@ -11,9 +11,12 @@ import { confirmAction } from '../../stores/confirmStore'
 import { invalidateCharacterConfigCache } from '../../hooks/useChat'
 import { kvSetSync } from '../../ipc/storage'
 import { fileToCompressedDataUrl } from '../../lib/image'
+import { appLog } from '../../lib/appLog'
+import { decodePersonaFile, extractDocxText, isDocxFile, parsePersonaFile, personaFileSizeError } from '../../lib/personaFile'
 import { useUIStore } from '../../stores/uiStore'
 import { TtsConfigFields } from '../characters/TtsConfigFields'
 import { ModelPicker } from '../ui/ModelPicker'
+import { THINKING_EFFORT_OPTIONS, normalizeThinkingEffort, supportsThinkingEffort, type ThinkingEffort } from '../../lib/thinkingEffort'
 import { MinimizeIcon, MaximizeIcon, CloseIcon, ArrowLeftIcon, ChevronDownIcon } from '../icons/Icons'
 import './ContactList.css'
 
@@ -45,6 +48,7 @@ interface Draft {
   ttsVoice: string
   ttsVoiceName: string
   ttsRate: number | null
+  thinkingEffort: ThinkingEffort
 }
 
 const EMPTY_DRAFT: Draft = {
@@ -58,7 +62,8 @@ const EMPTY_DRAFT: Draft = {
   persona: '',
   ttsVoice: '',
   ttsVoiceName: '',
-  ttsRate: null
+  ttsRate: null,
+  thinkingEffort: 'none'
 }
 
 function parseTraits(raw: unknown): string[] {
@@ -69,16 +74,6 @@ function parseTraits(raw: unknown): string[] {
     return raw.split(/[,，]/).map((item) => item.trim()).filter(Boolean)
   }
   return []
-}
-
-/** 读文本文件（jsdom/浏览器通用，不用 File.text() 以兼容旧内核） */
-function readFileAsText(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(String(reader.result ?? ''))
-    reader.onerror = () => reject(reader.error ?? new Error('读取文件失败'))
-    reader.readAsText(file)
-  })
 }
 
 // 2.2.12：人设可能上百万字（导入 1MB .md 人设），受控 textarea 每敲一下都整段重写 DOM 会卡。
@@ -331,10 +326,38 @@ export function ContactDetail(): React.JSX.Element | null {
     const current = (editing ? draft.persona : persona).trim()
     if (current && !(await confirmAction('导入人设文件会替换当前的人设描述，继续？'))) return
     try {
-      const text = await readFileAsText(file)
-      setField({ persona: text })
-      setPersonaNotice(`已导入「${file.name}」（${text.length} 字），点「保存」后生效`)
+      const sizeError = personaFileSizeError(file.size)
+      if (sizeError) throw new Error(sizeError)
+      const buf = typeof file.arrayBuffer === 'function'
+        ? await file.arrayBuffer()
+        : await new Promise<ArrayBuffer>((resolve, reject) => {
+            const reader = new FileReader()
+            reader.onload = () => resolve(reader.result as ArrayBuffer)
+            reader.onerror = () => reject(reader.error ?? new Error('读取文件失败'))
+            reader.readAsArrayBuffer(file)
+          })
+      const text = isDocxFile(file.name, buf) ? await extractDocxText(buf) : decodePersonaFile(buf).text
+      const parsed = parsePersonaFile(text, file.name)
+      if (!parsed.persona && !parsed.name) throw new Error('文件里没读出人设内容')
+      setField({
+        persona: parsed.persona,
+        ...(parsed.name ? { name: parsed.name } : {}),
+        ...(parsed.traits.length ? { traits: parsed.traits.join(',') } : {}),
+        ...(parsed.catchphrase ? { catchphrase: parsed.catchphrase } : {})
+      })
+      appLog.info('import', 'persona-file-imported', {
+        ext: file.name.split('.').pop()?.toLowerCase(),
+        bytes: file.size,
+        personaChars: parsed.persona.length,
+        structured: parsed.structured,
+        warnings: parsed.warnings.length,
+        hasName: Boolean(parsed.name),
+        traits: parsed.traits.length
+      })
+      const warn = parsed.warnings.length ? `；${parsed.warnings.join('')}` : ''
+      setPersonaNotice(`已导入「${file.name}」${parsed.structured ? '（结构化解析）' : ''}（${parsed.persona.length} 字），点「保存」后生效${warn}`)
     } catch (error) {
+      appLog.error('import', 'persona-file-import-failed', { bytes: file.size, error: error instanceof Error ? error.message : String(error) })
       setPersonaNotice(error instanceof Error ? error.message : '人设文件读取失败')
     }
   }
@@ -444,7 +467,8 @@ export function ContactDetail(): React.JSX.Element | null {
       persona: String(data.persona ?? ''),
       ttsVoice: String(data.ttsVoice ?? ''),
       ttsVoiceName: String(data.ttsVoiceName ?? ''),
-      ttsRate: typeof data.ttsRate === 'number' ? data.ttsRate : null
+      ttsRate: typeof data.ttsRate === 'number' ? data.ttsRate : null,
+      thinkingEffort: normalizeThinkingEffort(data.thinkingEffort)
     })
     setSaveError('')
     setAvailableModels([])
@@ -497,7 +521,8 @@ export function ContactDetail(): React.JSX.Element | null {
           persona,
           ttsVoice: draft.ttsVoice.trim(),
           ttsVoiceName: draft.ttsVoiceName.trim(),
-          ttsRate: draft.ttsRate
+          ttsRate: draft.ttsRate,
+          thinkingEffort: draft.thinkingEffort
         }
       }) as CharacterDetailData | null
 
@@ -742,6 +767,23 @@ export function ContactDetail(): React.JSX.Element | null {
                 )}
               </div>
 
+              {supportsThinkingEffort(draft.model) && (
+                <div className="contact-detail__field">
+                  <span className="contact-detail__field-label">思考档位</span>
+                  <div role="radiogroup" aria-label="思考档位" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {THINKING_EFFORT_OPTIONS.map((o) => (
+                      <button key={o.value} type="button" role="radio" aria-checked={draft.thinkingEffort === o.value}
+                        className="pack-row__btn"
+                        style={draft.thinkingEffort === o.value ? { fontWeight: 700, textDecoration: 'underline' } : undefined}
+                        onClick={() => setField({ thinkingEffort: o.value })}>
+                        {o.label}{o.badge ? `·${o.badge}` : ''}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="contact-detail__hint">{THINKING_EFFORT_OPTIONS.find((o) => o.value === draft.thinkingEffort)?.desc}，按这位朋友保存</span>
+                </div>
+              )}
+
               <label className="contact-detail__field">
                 <span className="contact-detail__field-label">API Key</span>
                 <div className="contact-detail__api-key">
@@ -825,14 +867,14 @@ export function ContactDetail(): React.JSX.Element | null {
                     className="pack-row__btn"
                     onClick={() => personaFileRef.current?.click()}
                   >
-                    导入 .md / .txt
+                    导入 .md / .txt / .docx
                   </button>
                   人设文件整段替换上面的内容（替换前会先确认）
                 </span>
                 <input
                   ref={personaFileRef}
                   type="file"
-                  accept=".md,.txt,text/markdown,text/plain"
+                  accept=".md,.txt,.docx,text/markdown,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                   style={{ display: 'none' }}
                   aria-label="选择人设文件"
                   onChange={(event) => {

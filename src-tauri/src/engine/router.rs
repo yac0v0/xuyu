@@ -22,6 +22,7 @@ pub struct ChatRequest {
     pub api_key: Option<String>,
     pub base_url: Option<String>,
     pub sampling: SamplingParams,
+    pub reasoning_effort: Option<String>,
 }
 
 fn round2(value: f64) -> f64 {
@@ -75,6 +76,14 @@ fn request_body_with_usage(request: &ChatRequest, stream: bool, include_usage: b
         "presence_penalty": request.sampling.presence_penalty,
         "stream": stream
     });
+    // 思考档位：仅 DeepSeek 系带 reasoning_effort（none=关，默认）；非法值归一 none。
+    if request.model.to_lowercase().contains("deepseek") {
+        let effort = match request.reasoning_effort.as_deref() {
+            Some(e @ ("low" | "high" | "max")) => e,
+            _ => "none",
+        };
+        body["reasoning_effort"] = json!(effort);
+    }
     if stream && include_usage {
         // Token 只认 API usage：流式必须显式请求商家回传 usage。
         body["stream_options"] = json!({ "include_usage": true });
@@ -358,6 +367,7 @@ mod tests {
                 frequency_penalty: 0.0,
                 presence_penalty: 0.0,
             },
+            reasoning_effort: None,
         };
         let (full, _usage) = chat_stream(&request, tx).await.unwrap();
         let mut deltas = Vec::new();
@@ -473,6 +483,7 @@ mod tests {
                 frequency_penalty: 0.0,
                 presence_penalty: 0.0,
             },
+            reasoning_effort: None,
         };
         let (full, _usage) = chat_stream(&request, tx).await.unwrap();
         let mut deltas = Vec::new();
@@ -484,5 +495,22 @@ mod tests {
             vec![ModelDelta::Content("前半".into()), ModelDelta::Content("后半".into())]
         );
         assert_eq!(full, "前半后半");
+    }
+
+    #[test]
+    fn reasoning_effort_only_for_deepseek_default_none() {
+        let mut req = ChatRequest {
+            messages: vec![], provider: "deepseek".into(), model: "deepseek-chat".into(),
+            temperature: 0.7, max_tokens: 64, api_key: None, base_url: None,
+            sampling: SamplingParams { temperature: 0.7, top_p: 0.9, frequency_penalty: 0.0, presence_penalty: 0.0 },
+            reasoning_effort: None,
+        };
+        assert_eq!(request_body(&req, true)["reasoning_effort"], "none");
+        req.reasoning_effort = Some("max".into());
+        assert_eq!(request_body(&req, true)["reasoning_effort"], "max");
+        req.reasoning_effort = Some("bogus".into());
+        assert_eq!(request_body(&req, true)["reasoning_effort"], "none");
+        req.model = "gpt-4o".into(); req.reasoning_effort = Some("max".into());
+        assert!(request_body(&req, true).get("reasoning_effort").is_none());
     }
 }

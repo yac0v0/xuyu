@@ -7,10 +7,13 @@ import ReactDOM from 'react-dom/client'
 import App from './App'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { bootstrapThemeFromCache } from './lib/pluginTheme'
+import { initAppLog } from './lib/appLog'
+import { APP_VERSION } from '@shared/constants'
 import './styles/global.css'
 import './styles/motion.css'
 
 // 首屏预应用：在 React 渲染前同步套用上次主题的缓存值，避免默认主题闪一下再变。
+initAppLog({ version: APP_VERSION, platform: navigator.platform })
 bootstrapThemeFromCache()
 
 // 修复：长按消息会弹出 WebView2 自带的「返回/刷新/另存为/打印」网页右键菜单，盖住应用的

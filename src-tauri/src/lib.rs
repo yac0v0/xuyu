@@ -31,6 +31,7 @@ pub fn run() {
                 .app_data_dir()
                 .unwrap_or_else(|_| std::env::current_dir().unwrap_or_default());
             store::paths::init(&data_dir);
+            store::app_log::log_rust("info", "app", "startup", &format!("version={}", env!("CARGO_PKG_VERSION")));
 
             // 2.1.1 真托盘 + 2.2.0 通知弹窗预创建：仅桌面。
             // 移动端是单 WebView Activity，无托盘、不支持第二 WebviewWindow。
@@ -137,7 +138,9 @@ pub fn run() {
             commands::backup::backup_preview,
             commands::backup::backup_import,
             commands::backup::prompt_pack_scope_get,
-            commands::backup::prompt_pack_scope_set
+            commands::backup::prompt_pack_scope_set,
+            commands::log::log_append,
+            commands::log::log_export
         ])
         .build(tauri::generate_context!())
         .expect("絮语 Xuyu 应用启动失败");

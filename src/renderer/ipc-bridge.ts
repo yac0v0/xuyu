@@ -6,6 +6,7 @@ import { invoke as tauriInvoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useCloseDialogStore } from './stores/closeDialogStore'
+import { appLog } from './lib/appLog'
 
 type Callback = (...args: unknown[]) => void
 
@@ -93,6 +94,8 @@ const ARG_NAMES: Record<string, string[]> = {
   'backup:import': ['params'],
   'prompt-pack-scope:get': [],
   'prompt-pack-scope:set': ['params'],
+  'log:append': ['params'],
+  'log:export': ['params'],
   ping: []
 }
 
@@ -145,6 +148,10 @@ const electronAPI: ElectronAPI = {
       const result = await tauriInvoke(toCommand(channel), buildArgs(channel, args))
       return wrapResult(channel, result)
     } catch (error) {
+      // 全局日志：IPC/网络类失败入日志（log 自身通道除外，防递归）；详情自动打码
+      if (!channel.startsWith('log:')) {
+        appLog.warn('ipc', 'invoke-failed', { channel, error: error instanceof Error ? error.message : String(error) })
+      }
       return failure(channel, error)
     }
   },
